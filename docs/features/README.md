@@ -42,6 +42,8 @@ Every folder has four files:
 | Apps | [embed-files-export](embed-files-export/) | Embed API, script file format, export |
 | Apps | [app-modes](app-modes/) | Graphing, Geometry, 3D, CAS, Scientific, Probability, Board, Classic, exam mode |
 | Motion | [physics](physics/) | Rigid bodies, friction, joints, vehicles, liquids, water, smoke and cloth, in 2D and 3D |
+| Science | [chemistry](chemistry/) | Small molecules (SMILES), 6,000-molecule reactive mixtures, ODE/BDF2/Gillespie SSA kinetics, enzymes/proteins (`.bcif`), DNA/RNA strands and ribosome translation |
+| Science | [biology](biology/) | Cross-species cutaway cells, 6,000-cell spheroids, 5,000-cell epithelia, human skin, blood vessels & 6,000 RBCs, hormones, human anatomy (HuBMAP HRA), neurons (SWC/Hines) and whole brain (TVB) |
 | Media | [sound](sound/) | Tones, noise, notes, melodies and sonified functions, played with Tone.js |
 | Documents | [tiptap](tiptap/) | Live figures and formulas inside Tiptap documents |
 | Board | [board](board/) | The endless, paged board: pen ink, shapes, figure cards, agents, customisable tools; web now, React Native later |
@@ -104,6 +106,7 @@ The areas were written in parallel. Where they overlap or disagree, these decisi
 | `Prove`, `LocusEquation`, `Envelope` | Built on the symbolic layer in wave 3 | `cas`, `curves-loci` |
 
 24. **Still out:** running JavaScript from figures or files. Our safe `on` handlers cover the same jobs without letting a shared file run code.
+25. **Chemistry and biology limits & code letters:** Up to 6,000 molecules (`Mixture`), 6,000 spheroid cells, 5,000 epithelial cells, 6,000 RBCs (`Blood`), and 5,000 neuron compartments per figure, all running in milliseconds with 0 B/step GC (`docs/design/performance.md`). Area code letters: **M** (`C150` block) for `chemistry`, **L** (`C170` block) for `biology`. Research sources live in `docs/research/life-science-papers.md`.
 
 ## Known gaps
 
