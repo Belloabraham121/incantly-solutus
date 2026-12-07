@@ -18,6 +18,8 @@ Status: accepted for building. Applies to every package that computes or draws. 
 | Input language: preview of a line (input bar) | under 1 ms |
 | Input language: completion per keystroke, 5,000 objects and 200 command names | under 2 ms |
 | Compiled function: a 2,000-sample batch of a 20-node function | under 0.2 ms |
+| Chemistry: generate 6,000 molecules / step reactive mixture | cold generate under 2.5 ms; step under 1.2 ms Node (4.8 ms Chrome 4×), 1 draw call, 0 B/step GC |
+| Biology: generate & step 6,000 cells, 6,000 RBCs, or 5,000 neuron compartments | cold generate under 2.5–5.0 ms; step under 0.8–1.8 ms Node (3.2–7.2 ms Chrome 4×), 1–2 draw calls, 0 B/step GC |
 
 The input-language rows come from `docs/features/language/` (`ui.md` 2, `design.md` 3.14, 3.16 and 3.18). Measured in Node, warm: parse plus check of a typical line 0.008 ms; preview 0.010 ms; completion 0.04 ms on the test figure and 0.2 to 1.6 ms at 5,000 objects (the worst case is a prefix that matches many names, so there is little slack); a 2,000-sample batch of a 30-node function with `sin`, `cos` and `sqrt` 0.26 ms, which is 170 to 230 million node evaluations per second.
 
@@ -87,6 +89,9 @@ Rules:
 | Liquid particles | 2,000 | Line refused with `limit` |
 | Cloth points | 4,096 (64 × 32 per cloth) | Line refused with `limit` |
 | Physics time per frame | 6 ms on the page, or 8 ms in the physics worker for a world with cloth or liquid, on a CPU 4 times slower than the build machine | The film plays slower, never differently |
+| Chemistry molecules / SSA events per frame | 6,000 molecules; 6,000 SSA events/frame | Line refused with `limit` (`M013`); SSA switches to tau-leaping with notice |
+| Biology cells / RBCs / neuron compartments | 6,000 spheroid cells, 5,000 epithelial cells, 6,000 RBCs, 5,000 neuron compartments | Line refused with `limit` (`L013`) |
+| Chemistry / Biology time per frame | under 4.8–7.2 ms in worker on Chrome 4× (under 1.2–1.8 ms Node), 0 B/step GC | The film plays slower, never differently |
 
 ### Techniques
 
@@ -102,6 +107,7 @@ Rules:
 
 - Every package has a benchmark suite, run in CI, with the targets in section 1 as limits. A regression past 10% fails the build.
 - The physics benches (`packages/kernel/bench/physics.bench.ts`, `physics-checks.bench.ts`, `exact-math.bench.ts`, `chrome-physics.mjs`, `cross-browser.mjs`) have one row for each line of `docs/features/physics/design.md` 11.2 and 11.4; the rows that fail say so there, with the numbers.
+- The chemistry and biology benches (`packages/kernel/bench/chemistry.bench.ts`, `biology.bench.ts`, `chrome-life-science.mjs`) enforce every millisecond row of `docs/features/chemistry/design.md` 11.2/11.4 and `docs/features/biology/design.md` 11.2/11.4, including 5,000–6,000-entity cold generation, 4×-throttled Chrome frame budgets, `--expose-gc` 0-garbage checks, and TS-vs-Rust/WASM bit-exact world hashes.
 - The studio has a performance panel: frame time, kernel time, draw calls, triangles, live figures and memory.
 - The scheduler keeps stats as the legacy one did: registered, near, live, peak live, mounts, saves, and time from mount to first drawing.
 
