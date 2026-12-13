@@ -29,8 +29,8 @@ import { SHAPE_TOOLS, createOverlayState, defaultStyles, defaultTools, editActio
 import type { ToolContext, ToolDef, ToolList } from '../core/tools/index';
 import { ToolHost } from '../core/tools/host';
 import type { StylePatch } from '../core/kinds/def';
-import type { Bounds, ShapeRecord } from '../core/types';
-import { isShape } from '../core/types';
+import type { Bounds, PageLayout, ShapeRecord } from '../core/types';
+import { PAGE_LAYOUTS, insetSheetBox, isShape, nearestSheetBox, sheetBoxOf, sheetSpecOf } from '../core/types';
 import { ImageCache } from './images';
 import { WebInput } from './input';
 import { warmInk } from './warm-ink';
@@ -189,6 +189,10 @@ export interface BoardView {
   addFigure(mode?: string): BoardResult<string>;
   /** Sets the paper of the current page (BR-18): plain, grid, dots or lines. */
   setBackground(background: PageBackground): BoardResult<undefined>;
+  /** Switches the current page between infinite whiteboard and stacked A4 / Letter sheets. */
+  setLayout(layout: PageLayout): BoardResult<undefined>;
+  /** Appends an A4 or Letter sheet directly underneath the existing sheets on the current page. */
+  addSheet(): BoardResult<undefined>;
   /** Goes to the next page (`1`) or the previous one (`-1`); false at the end of the list. */
   stepPage(direction: 1 | -1): boolean;
   dispose(): void;
@@ -204,10 +208,12 @@ const h = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
 const SWATCHES = ['#1f2430', '#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed'] as const;
 const HIGHLIGHTS = ['#ffd400', '#ff7aa8', '#5eead4', '#a3e635', '#93c5fd'] as const;
 const NIB_LABELS = [['pen', 'Pen nib'], ['marker', 'Marker nib'], ['pencil', 'Pencil nib']] as const;
-/** At most this many tiles are drawn in one frame; the rest follow on the next ones. */
+/** At most this many tiles with shapes are drawn in one frame; the rest follow on the next ones. */
 const TILES_PER_FRAME = 6;
-/** Tiles are drawn until a frame has spent this long (at least one a frame): a heavy tile is one frame, never six. */
+/** Tiles with shapes are drawn until a frame has spent this long (at least one a frame): a heavy tile is one frame, never six. */
 const TILE_BUDGET_MS = 4;
+/** Blank/paper-only tiles draw fast enough to fill a newly scrolled or added page in one frame without checkerboard flicker. */
+const EMPTY_TILE_BUDGET_MS = 12;
 
 /** The middle of the view in page units, for ordering the tiles of one frame. */
 const order = { cx: 0, cy: 0 };
@@ -445,6 +451,25 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
 
   // ---- the frame
   const sizeOf = (): { w: number; h: number } => ({ w: surface.clientWidth, h: surface.clientHeight });
+  /** Locks A4 / Letter pages to document fit scale, centered horizontally, and clamped vertically to the sheet stack. */
+  const clampSheetCamera = (camera: Camera, sheet: NonNullable<ReturnType<typeof sheetSpecOf>>, w: number, height: number, now: number): void => {
+    if (w < 1 || height < 1) return;
+    const fitZoom = Math.min(1, Math.max(0.55, (w - 80) / sheet.width));
+    const viewW = w / fitZoom;
+    const viewH = height / fitZoom;
+    const totalH = sheet.count * sheet.height + Math.max(0, sheet.count - 1) * sheet.gap;
+    const minY = -40;
+    const maxY = Math.max(minY, totalH - viewH + 120);
+    const clampedX = -viewW / 2;
+    const clampedY = Math.min(maxY, Math.max(minY, camera.y));
+    if (fitZoom !== camera.zoom || clampedX !== camera.x || clampedY !== camera.y) {
+      camera.moveTo(clampedX, clampedY, fitZoom, now);
+    }
+  };
+  const currentSheet = (): ReturnType<typeof sheetSpecOf> => {
+    const page = core.pages.current;
+    return page === null ? undefined : sheetSpecOf(core.pages.get(page));
+  };
   // the overlay's items and what the root's data attributes say, kept between frames (a frame makes no new object for them)
   const items: { -readonly [K in keyof OverlayItems]: OverlayItems[K] } = { laser: null, loop: null, selection: [], cursor: null, selected: null, guides: [], marquee: null, hint: null };
   const shown = { percent: -1, backend: '', selected: -1, shapes: -1, tool: '', editing: '', tiles: -1, cards: -1, live: -1 };
@@ -459,6 +484,10 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     painter.resize(w, height, dpr);
     let more = host.tick(now);
     camera.tick(now);
+    const currentPage = core.pages.get(page);
+    const background = currentPage?.background ?? 'none';
+    const sheet = sheetSpecOf(currentPage);
+    if (sheet !== undefined) clampSheetCamera(camera, sheet, w, height, now);
     if (camera.motion === 'zooming') more = true;
     painter.tiles.beginFrame();
     painter.tiles.visible(camera, w, height, dpr, list);
@@ -472,16 +501,17 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     const began = painter.beginFrame(camera, dpr);
     if (!began.ok) return true;
     const frameStart = typeof performance !== 'undefined' ? performance.now() : now;
-    const background = core.pages.get(page)?.background ?? 'none';
     let drawn = 0;
     let waiting = 0;
     // a tile with many shapes is drawn in slices that stop at the frame's budget (and go on in the next frame); while one is
     // unfinished no other tile is started
     const deadline = frameStart + TILE_BUDGET_MS;
+    const emptyDeadline = frameStart + EMPTY_TILE_BUDGET_MS;
     let busy = false;
     for (let t = 0; t < list.length; t++) {
       const tile = list[t] as Tile;
-      if (tile.needsDraw && !busy && drawn < TILES_PER_FRAME && (drawn === 0 || performance.now() < deadline)) {
+      if (tile.needsDraw && !busy) {
+        const nowMs = performance.now();
         let job = tileJob;
         if (job === null || job.tile !== tile) {
           const scale = Math.pow(2, tile.k);
@@ -490,8 +520,19 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
           const region: Bounds = { minX: box.minX - grow, minY: box.minY - grow, maxX: box.maxX + grow, maxY: box.maxY + grow };
           // the shapes a gesture moves are not in the tiles: the overlay draws them where they are each frame (BR-82)
           const plan = core.drawList.plan(region, scale, core.lift.held);
-          job = { tile, content: { box: region, items: plan.items, background, total: plan.total, more: plan.more } };
+          const isEmptySheet = sheet !== undefined && plan.total === 0;
+          const allowed = isEmptySheet ? drawn === 0 || nowMs < emptyDeadline : drawn < TILES_PER_FRAME && (drawn === 0 || nowMs < deadline);
+          if (!allowed) {
+            waiting++;
+            painter.drawTile(tile, null);
+            continue;
+          }
+          job = { tile, content: { box: region, items: plan.items, background, ...(sheet !== undefined ? { sheet } : {}), total: plan.total, more: plan.more } };
           tileJob = job;
+        } else if (drawn >= TILES_PER_FRAME || (drawn > 0 && nowMs >= deadline)) {
+          waiting++;
+          painter.drawTile(tile, null);
+          continue;
         }
         painter.drawTile(tile, job.content, deadline);
         if (tile.needsDraw) {
@@ -501,7 +542,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
         } else {
           tileJob = null;
         }
-        drawn++;
+        if (sheet === undefined || (job.content.total ?? 0) > 0) drawn++;
       } else {
         if (tile.needsDraw) waiting++;
         painter.drawTile(tile, null);
@@ -591,8 +632,33 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     key: (k) => {
       if (host.key(k)) loop.request();
     },
-    wheel: (w) => host.wheel(w),
-    gesture: (g) => host.gesture(g),
+    wheel: (w) => {
+      const sheet = currentSheet();
+      if (sheet !== undefined) {
+        // In A4 / Letter mode, trackpad and mouse wheel always scroll vertically without triggering zoom
+        if (!w.pinch && core.camera !== undefined) {
+          const { w: viewW, h: viewH } = sizeOf();
+          core.camera.panBy(0, -w.dy);
+          clampSheetCamera(core.camera, sheet, viewW, viewH, w.time);
+          loop.request();
+        }
+        return;
+      }
+      host.wheel(w);
+    },
+    gesture: (g) => {
+      const sheet = currentSheet();
+      if (sheet !== undefined) {
+        if (core.camera !== undefined) {
+          const { w: viewW, h: viewH } = sizeOf();
+          core.camera.panBy(0, g.dy);
+          clampSheetCamera(core.camera, sheet, viewW, viewH, g.time);
+          loop.request();
+        }
+        return;
+      }
+      host.gesture(g);
+    },
   };
   const input = new WebInput({ element: surface, sink, report, accepts: (t) => t === surface || (t instanceof Node && painter.element.contains(t)), ...(options.touchDraws !== undefined ? { touchDraws: options.touchDraws } : {}) });
 
@@ -606,10 +672,37 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     const page = core.pages.current;
     // a shape a gesture holds is in no tile: moving it again draws no tile again (BR-82), and a tile being drawn in slices goes on
     if (page !== null) for (const region of diffRegions(diff, page, core.store.kinds, core.lift.held)) invalidate(region);
-    // a page's paper changed: every tile shows it
-    if (diff.updated.some((u) => (u.after as { background?: string }).background !== (u.before as { background?: string }).background)) {
+    // a page's paper, layout or sheet count changed: invalidate all on paper/layout change, or only the added/removed sheets
+    let fullPaperChange = false;
+    let sheetsChanged = false;
+    for (const u of diff.updated) {
+      const before = u.before as { id?: string; background?: string; layout?: string; sheets?: number };
+      const after = u.after as { id?: string; background?: string; layout?: string; sheets?: number };
+      if (after.id !== page) continue;
+      if (after.background !== before.background || after.layout !== before.layout) {
+        fullPaperChange = true;
+        break;
+      }
+      if (after.sheets !== before.sheets) {
+        sheetsChanged = true;
+        const spec = sheetSpecOf(core.pages.get(page));
+        if (spec !== undefined) {
+          const oldCount = before.sheets ?? 1;
+          const newCount = after.sheets ?? 1;
+          const from = Math.min(oldCount, newCount);
+          const to = Math.max(oldCount, newCount);
+          for (let i = from; i < to; i++) invalidate(sheetBoxOf(spec, i));
+        } else {
+          fullPaperChange = true;
+        }
+      }
+    }
+    if (fullPaperChange) {
       painter.tiles.invalidateAll();
       tileJob = null;
+      syncLayoutBar();
+    } else if (sheetsChanged) {
+      syncLayoutBar();
     }
     loop.request();
   });
@@ -640,6 +733,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     overlay.laser = null;
     overlay.loop = null;
     pageName.textContent = `${core.pages.get(page ?? '')?.name ?? 'Page'} ▾`;
+    syncLayoutBar();
     pageList.hidden = true;
     sendIfAble(pagesState, 'close');
     loop.request();
@@ -742,10 +836,19 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
       note.hidden = true;
     }, 2200);
   };
+  const clampToCurrentSheet = (pt: { x: number; y: number }): { x: number; y: number } => {
+    const sheet = currentSheet();
+    if (sheet === undefined) return pt;
+    const box = insetSheetBox(nearestSheetBox(sheet, pt.y), 24);
+    return {
+      x: Math.min(box.maxX, Math.max(box.minX, pt.x)),
+      y: Math.min(box.maxY, Math.max(box.minY, pt.y)),
+    };
+  };
   const viewCentre = (): { x: number; y: number } => {
     const { w, h: height } = sizeOf();
-    const p = core.camera?.toPage(w / 2, height / 2);
-    return p ?? { x: 0, y: 0 };
+    const p = core.camera?.toPage(w / 2, height / 2) ?? { x: 0, y: 0 };
+    return clampToCurrentSheet(p);
   };
   const addImageBytes = (bytes: Uint8Array, at: { x: number; y: number }): BoardResult<undefined> => {
     const added = addImage(core, bytes, { at });
@@ -1001,11 +1104,22 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     surface.style.cursor = tool === 'hand' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
   };
 
-  /** The page's paper (BR-18): plain, grid, dots or lines. Shown when nothing is selected and the tool has no style of its own. */
+  /** The page's layout and paper (BR-18): Whiteboard / A4 / Letter + plain, grid, dots or lines. */
   const backgroundControls = (): (Node | string)[] => {
     const page = core.pages.current;
-    const current = page === null ? 'none' : (core.pages.get(page)?.background ?? 'none');
-    const kids: (Node | string)[] = [h('span', {}, strings.t('page.background'))];
+    const rec = page === null ? undefined : core.pages.get(page);
+    const currentLayout: PageLayout = rec?.layout ?? 'infinite';
+    const current = rec?.background ?? 'none';
+    const kids: (Node | string)[] = [h('span', {}, strings.t('page.layout'))];
+    for (const layout of PAGE_LAYOUTS) {
+      const b = h('button', { type: 'button', 'data-layout': layout, 'aria-pressed': String(layout === currentLayout) }, strings.t(`layout.${layout}`));
+      b.addEventListener('click', () => {
+        api.setLayout(layout);
+        renderStyle();
+      });
+      kids.push(b);
+    }
+    kids.push(h('span', {}, strings.t('page.background')));
     for (const bg of PAGE_BACKGROUNDS) {
       const b = h('button', { type: 'button', 'data-background': bg, 'aria-pressed': String(bg === current) }, strings.t(`background.${bg}`));
       b.addEventListener('click', () => {
@@ -1282,7 +1396,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
   const pointer = { x: 0, y: 0 };
   const pasteAt = (): { x: number; y: number } => {
     const p = core.camera?.toPage(pointer.x, pointer.y);
-    return p ?? viewCentre();
+    return p === undefined ? viewCentre() : clampToCurrentSheet(p);
   };
   const copied = (e: ClipboardEvent, cut: boolean): void => {
     if (editor.state !== 'closed' || e.target === field || core.selection.size === 0) return;
@@ -1354,10 +1468,15 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
       pageList.hidden = true;
     }
   });
-  addBtn.addEventListener('click', () => api.addPage());
+  addBtn.addEventListener('click', () => {
+    const cur = core.pages.get(core.pages.current ?? '');
+    const layout: PageLayout = cur?.layout ?? 'infinite';
+    if (layout === 'infinite') api.addPage();
+    else api.addSheet();
+  });
   // the main menu and the menu of the current page: lists the host can change (B29)
   const mainBtn = makeButton('menu', strings.t('menu.main'), strings.t('menu.main'), { 'aria-haspopup': 'menu', 'data-action': 'main-menu' }, false);
-  const pageMenuBtn = h('button', { type: 'button', title: strings.t('pages.menu'), 'aria-label': strings.t('pages.menu'), 'aria-haspopup': 'menu', 'data-action': 'page-menu' }, '⋯');
+  const pageMenuBtn = makeButton('settings', strings.t('pages.menu'), strings.t('pages.menu'), { 'aria-haspopup': 'menu', 'data-action': 'page-menu' }, false);
   menus.addAnchor(mainBtn);
   menus.addAnchor(pageMenuBtn);
   mainBtn.addEventListener('click', () => menus.open('main', mainItems(), { kind: 'main' }, mainBtn));
@@ -1365,10 +1484,20 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     const page = core.pages.current;
     if (page !== null) menus.open('page', pageItems(), { kind: 'page', page }, pageMenuBtn);
   });
+  const syncLayoutBar = (): void => {
+    const cur = core.pages.get(core.pages.current ?? '');
+    const layout: PageLayout = cur?.layout ?? 'infinite';
+    root.dataset['layout'] = layout;
+    zoomBar.hidden = layout !== 'infinite';
+    const addLabel = layout === 'infinite' ? strings.t('pages.add') : strings.t('sheets.add');
+    addBtn.title = addLabel;
+    addBtn.setAttribute('aria-label', addLabel);
+  };
   if (shell.ui.mainMenu && !readOnly) pageBar.append(mainBtn);
   pageBar.append(pageName, addBtn);
   if (!readOnly) pageBar.append(pageMenuBtn);
   pageBar.append(pageList);
+  syncLayoutBar();
   const onKeyEscape = (e: KeyboardEvent): void => {
     if (e.key === 'Escape' && sendIfAble(pagesState, 'close')) pageList.hidden = true;
   };
@@ -1377,6 +1506,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
   // ---- zoom bar
   const zoomOut = h('output', { 'aria-label': strings.t('zoom.label') }, '100%');
   const zoomBy = (factor: number): void => {
+    if (currentSheet() !== undefined) return;
     const { w, h: height } = sizeOf();
     core.camera?.zoomBy(factor, w / 2, height / 2, performance.now());
     loop.request();
@@ -1389,7 +1519,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
   /** Puts the camera so `box` fills the view with a margin; a box with no area keeps the zoom. */
   const zoomToBox = (box: Bounds | undefined): void => {
     const camera = core.camera;
-    if (camera === undefined || box === undefined) return;
+    if (camera === undefined || box === undefined || currentSheet() !== undefined) return;
     const { w, h: height } = sizeOf();
     const bw = Math.max(1, box.maxX - box.minX);
     const bh = Math.max(1, box.maxY - box.minY);
@@ -1417,7 +1547,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
   plus.addEventListener('click', () => zoomBy(1.25));
   reset.addEventListener('click', () => {
     const camera = core.camera;
-    if (camera === undefined) return;
+    if (camera === undefined || currentSheet() !== undefined) return;
     const { w, h: height } = sizeOf();
     camera.zoomAbout(1, w / 2, height / 2, performance.now());
     loop.request();
@@ -1485,6 +1615,12 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
           if (done !== undefined && !done.ok) report(done);
         },
         { enabled: () => core.pages.list().length > 1 },
+      ),
+      ...PAGE_LAYOUTS.map((layout) =>
+        item(`layout.${layout}`, `${strings.t('page.layout')}: ${strings.t(`layout.${layout}`)}`, () => void api.setLayout(layout), {
+          icon: 'page',
+          enabled: (t) => (core.pages.get(t.page ?? '')?.layout ?? 'infinite') !== layout,
+        }),
       ),
       ...PAGE_BACKGROUNDS.map((bg) =>
         item(`background.${bg}`, `${strings.t('page.background')}: ${strings.t(`background.${bg}`)}`, (t) => void (t.page !== undefined && core.pages.setBackground(t.page, bg)), {
@@ -1578,6 +1714,40 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
       const set = core.pages.setBackground(page, background);
       loop.request();
       return set.ok ? ok(undefined) : set;
+    },
+    setLayout: (layout) => {
+      const page = core.pages.current;
+      if (page === null) return boardError('bad_argument', 'The board has no page.', { detail: { field: 'page' } });
+      const set = core.pages.setLayout(page, layout);
+      if (!set.ok) return set;
+      const spec = sheetSpecOf(set.value);
+      const camera = core.camera;
+      if (spec !== undefined && camera !== undefined) {
+        const { w, h: height } = sizeOf();
+        camera.moveTo(camera.x, -28, camera.zoom, performance.now());
+        clampSheetCamera(camera, spec, w, height, performance.now());
+      }
+      syncLayoutBar();
+      placeBars();
+      loop.request();
+      return ok(undefined);
+    },
+    addSheet: () => {
+      const page = core.pages.current;
+      if (page === null) return boardError('bad_argument', 'The board has no page.', { detail: { field: 'page' } });
+      const added = core.pages.addSheet(page);
+      if (!added.ok) return added;
+      const spec = sheetSpecOf(added.value);
+      const camera = core.camera;
+      if (spec !== undefined && camera !== undefined) {
+        const box = sheetBoxOf(spec, spec.count - 1);
+        const { w, h: height } = sizeOf();
+        camera.moveTo(camera.x, box.minY - 28, camera.zoom, performance.now());
+        clampSheetCamera(camera, spec, w, height, performance.now());
+      }
+      syncLayoutBar();
+      loop.request();
+      return ok(undefined);
     },
     stepPage: (direction) => {
       const list = core.pages.list();

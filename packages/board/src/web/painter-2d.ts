@@ -5,7 +5,7 @@
  */
 import { TILE_PX, tileBox } from '../core/draw';
 import { GRID_UNITS } from '../core/snap';
-import type { PageBackground } from '../core/types';
+import type { PageBackground, SheetSpec } from '../core/types';
 import type { DrawItem, Tile, TileContent } from '../core/draw';
 import { cssFontFor } from '../core/text';
 import { PATH_CLOSE, PATH_CUBIC, PATH_LINE, PATH_MOVE } from '../core/paint';
@@ -45,36 +45,179 @@ export const RULE_UNITS = 32;
 /** Paper finer than this many device pixels is not drawn: it would be a grey wash. */
 const PAPER_MIN_PX = 5;
 const PAPER_COLOR = 'rgba(110,118,135,0.30)';
+const SHEET_BACKDROP = '#e9ecf1';
+const SHEET_FILL = '#ffffff';
+const SHEET_BORDER = 'rgba(15,23,42,0.18)';
+const SHEET_LABEL = 'rgba(100,116,139,0.72)';
 
-/**
- * The page's paper in one tile (BR-18): `grid` lines, `dots` at the grid's crossings, or ruled `lines`, all on multiples of
- * the spacing in page units, so tiles meet. `scale` device pixels make a page unit and page point `(x0, y0)` is the
- * context's top-left. Drawn before the items; nothing is drawn when the spacing would be under 5 pixels.
- */
-export function drawBackground2D(ctx: CanvasRenderingContext2D, background: PageBackground, scale: number, x0: number, y0: number, size = TILE_SIZE): void {
+function drawPattern(
+  ctx: CanvasRenderingContext2D,
+  background: PageBackground,
+  scale: number,
+  x0: number,
+  y0: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  originX: number,
+  originY: number,
+  pxW: number,
+  pxH: number,
+): void {
   if (background === 'none') return;
   const unit = background === 'lines' ? RULE_UNITS : GRID_UNITS;
   const step = unit * scale;
   if (!(step >= PAPER_MIN_PX)) return;
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = PAPER_COLOR;
-  const firstX = Math.ceil(x0 / unit) * unit;
-  const firstY = Math.ceil(y0 / unit) * unit;
-  const endX = x0 + size / scale;
-  const endY = y0 + size / scale;
+  const firstX = originX + Math.ceil((minX - originX) / unit) * unit;
+  const firstY = originY + Math.ceil((minY - originY) / unit) * unit;
   if (background === 'dots') {
     const r = Math.max(1, Math.min(2.2, step * 0.06));
-    for (let y = firstY; y < endY; y += unit) {
-      for (let x = firstX; x < endX; x += unit) {
+    for (let y = firstY; y < maxY; y += unit) {
+      for (let x = firstX; x < maxX; x += unit) {
         ctx.beginPath();
         ctx.arc((x - x0) * scale, (y - y0) * scale, r, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   } else {
-    for (let y = firstY; y < endY; y += unit) ctx.fillRect(0, Math.round((y - y0) * scale), size, 1);
-    if (background === 'grid') for (let x = firstX; x < endX; x += unit) ctx.fillRect(Math.round((x - x0) * scale), 0, 1, size);
+    const xStart = Math.max(0, Math.floor((minX - x0) * scale));
+    const xSpan = Math.min(pxW, Math.ceil((maxX - x0) * scale)) - xStart;
+    const yStart = Math.max(0, Math.floor((minY - y0) * scale));
+    const ySpan = Math.min(pxH, Math.ceil((maxY - y0) * scale)) - yStart;
+    if (xSpan > 0) for (let y = firstY; y < maxY; y += unit) ctx.fillRect(xStart, Math.round((y - y0) * scale), xSpan, 1);
+    if (background === 'grid' && ySpan > 0) for (let x = firstX; x < maxX; x += unit) ctx.fillRect(Math.round((x - x0) * scale), yStart, 1, ySpan);
+  }
+}
+
+/**
+ * The page's paper in one tile (BR-18): `grid` lines, `dots` at the grid's crossings, or ruled `lines`, all on multiples of
+ * the spacing in page units, so tiles meet. When `sheet` is set (A4 or Letter), renders a vertical stack of crisp paper
+ * sheets on a subtle backdrop with the chosen pattern clipped cleanly inside each sheet.
+ */
+export function drawBackground2D(
+  ctx: CanvasRenderingContext2D,
+  background: PageBackground,
+  scale: number,
+  x0: number,
+  y0: number,
+  size = TILE_SIZE,
+  sheet?: SheetSpec,
+): void {
+  const endX = x0 + size / scale;
+  const endY = y0 + size / scale;
+  if (sheet === undefined) {
+    if (background === 'none') return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawPattern(ctx, background, scale, x0, y0, x0, y0, endX, endY, 0, 0, size, size);
+    ctx.restore();
+    return;
+  }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = SHEET_BACKDROP;
+  ctx.fillRect(0, 0, size, size);
+  const halfW = sheet.width / 2;
+  const pitch = sheet.height + sheet.gap;
+  const firstIdx = Math.max(0, Math.floor(y0 / pitch));
+  const lastIdx = Math.min(sheet.count - 1, Math.floor(endY / pitch));
+  for (let i = firstIdx; i <= lastIdx; i++) {
+    const sy0 = i * pitch;
+    const sy1 = sy0 + sheet.height;
+    if (sy1 < y0 || sy0 > endY || halfW < x0 || -halfW > endX) continue;
+    const px = (-halfW - x0) * scale;
+    const py = (sy0 - y0) * scale;
+    const pw = sheet.width * scale;
+    const ph = sheet.height * scale;
+    ctx.fillStyle = SHEET_FILL;
+    ctx.fillRect(px, py, pw, ph);
+    if (background !== 'none') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(px, py, pw, ph);
+      ctx.clip();
+      drawPattern(ctx, background, scale, x0, y0, Math.max(x0, -halfW), Math.max(y0, sy0), Math.min(endX, halfW), Math.min(endY, sy1), -halfW, sy0, size, size);
+      ctx.restore();
+    }
+    ctx.strokeStyle = SHEET_BORDER;
+    ctx.lineWidth = Math.max(1, scale);
+    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+    if (scale >= 0.35) {
+      ctx.fillStyle = SHEET_LABEL;
+      ctx.font = `${Math.round(12 * scale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`Page ${i + 1}`, px + pw - 18 * scale, py + ph - 12 * scale);
+    }
+  }
+  ctx.restore();
+}
+
+/** True when any part of a `size × size` tile at `(x0, y0)` extends outside the white paper sheets onto the backdrop or inter-sheet gap. */
+export function tileMeetsSheetOutside(scale: number, x0: number, y0: number, size: number, sheet: SheetSpec): boolean {
+  const endX = x0 + size / scale;
+  const endY = y0 + size / scale;
+  const halfW = sheet.width / 2;
+  if (x0 < -halfW || endX > halfW || y0 < 0) return true;
+  const pitch = sheet.height + sheet.gap;
+  const firstIdx = Math.floor(y0 / pitch);
+  const lastIdx = Math.floor(endY / pitch);
+  if (lastIdx >= sheet.count || firstIdx !== lastIdx) return true;
+  return endY > firstIdx * pitch + sheet.height;
+}
+
+/** Masks everything outside the stacked paper sheets with the backdrop colour and redraws crisp sheet borders on top of ink/shapes. */
+export function drawSheetMask2D(
+  ctx: CanvasRenderingContext2D,
+  scale: number,
+  x0: number,
+  y0: number,
+  size: number,
+  sheet: SheetSpec,
+): void {
+  if (!tileMeetsSheetOutside(scale, x0, y0, size, sheet)) return;
+  const endX = x0 + size / scale;
+  const endY = y0 + size / scale;
+  const halfW = sheet.width / 2;
+  const pitch = sheet.height + sheet.gap;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = SHEET_BACKDROP;
+  const leftPx = (-halfW - x0) * scale;
+  const rightPx = (halfW - x0) * scale;
+  if (leftPx > 0) ctx.fillRect(0, 0, Math.min(size, leftPx), size);
+  if (rightPx < size) {
+    const rx = Math.max(0, rightPx);
+    ctx.fillRect(rx, 0, size - rx, size);
+  }
+  const topPx = (0 - y0) * scale;
+  if (topPx > 0) ctx.fillRect(0, 0, size, Math.min(size, topPx));
+  const totalEnd = (sheet.count - 1) * pitch + sheet.height;
+  const bottomPx = (totalEnd - y0) * scale;
+  if (bottomPx < size) {
+    const by = Math.max(0, bottomPx);
+    ctx.fillRect(0, by, size, size - by);
+  }
+  const firstIdx = Math.max(0, Math.floor(y0 / pitch));
+  const lastIdx = Math.min(sheet.count - 1, Math.floor(endY / pitch));
+  for (let i = firstIdx; i <= lastIdx; i++) {
+    const sy0 = i * pitch;
+    const sy1 = sy0 + sheet.height;
+    if (i < sheet.count - 1) {
+      const gy0 = Math.max(0, (sy1 - y0) * scale);
+      const gy1 = Math.min(size, (sy1 + sheet.gap - y0) * scale);
+      if (gy1 > gy0) ctx.fillRect(0, gy0, size, gy1 - gy0);
+    }
+    if (sy1 < y0 || sy0 > endY || halfW < x0 || -halfW > endX) continue;
+    const px = (-halfW - x0) * scale;
+    const py = (sy0 - y0) * scale;
+    const pw = sheet.width * scale;
+    const ph = sheet.height * scale;
+    ctx.strokeStyle = SHEET_BORDER;
+    ctx.lineWidth = Math.max(1, scale);
+    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
   }
   ctx.restore();
 }
@@ -302,8 +445,13 @@ export class CanvasRaster implements TileRaster {
     const y0 = box.minY - TILE_GUTTER / scale;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
-    if (content.background !== undefined) drawBackground2D(ctx, content.background, scale, x0, y0);
+    if (content.background !== undefined || content.sheet !== undefined) {
+      drawBackground2D(ctx, content.background ?? 'none', scale, x0, y0, TILE_SIZE, content.sheet);
+    }
     drawItems2D(ctx, content.items, scale, x0, y0, this.#images);
+    if (content.sheet !== undefined && content.items.length > 0) {
+      drawSheetMask2D(ctx, scale, x0, y0, TILE_SIZE, content.sheet);
+    }
     return DONE;
   }
 

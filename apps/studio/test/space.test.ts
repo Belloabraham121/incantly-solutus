@@ -32,7 +32,7 @@ describe('the 3D app (R4.5)', () => {
     expect(m.graph.element.hidden).toBe(false);
   });
 
-  it('has twenty-eight examples, twenty-five of them moving, which open with every line', () => {
+  it('has thirty-three examples, twenty-five of them moving, which open with every line', () => {
     const own = EXAMPLES.filter((e) => e.modes.includes('graphing3d'));
     expect(own.map((e) => e.id)).toEqual([
       'cube-slice', 'sphere-cut', 'pyramid-volume',
@@ -40,6 +40,7 @@ describe('the 3D app (R4.5)', () => {
       'physics-dice', 'physics-dominoes-3d', 'physics-bowl', 'physics-car-terrain', 'physics-car-crash', 'space-walker', 'physics-ragdoll-3d', 'physics-splash', 'physics-waves-boat',
       'physics-3d-flag-fire', 'physics-3d-smoke-ball', 'physics-3d-crate-burns',
       'physics-flag', 'physics-sheet-ball', 'physics-cloth-water',
+      'life-eye-blue', 'life-eye-brown', 'life-eye-green', 'life-eye-wide', 'life-eye-tight',
     ]);
     for (const e of own) {
       m.loadExample(e.id);

@@ -16,7 +16,8 @@ import { MOD_ALT, MOD_SHIFT } from '../input';
 import type { InputSample } from '../input';
 import { frameAt, putNewShape } from '../shapes';
 import type { Tx } from '../store';
-import type { ShapeRecord } from '../types';
+import { sheetAt, sheetSpecOf } from '../types';
+import type { Bounds, ShapeRecord } from '../types';
 import type { StylePatch } from '../kinds/def';
 import type { ToolContext, ToolDef, ToolHandlers } from './def';
 
@@ -66,6 +67,8 @@ interface Gesture {
   sx: number;
   sy: number;
   id: string;
+  /** Sheet bounds when drawing on an A4/Letter page, or undefined on an infinite whiteboard. */
+  sheetBox: Bounds | undefined;
   /** The writes of the gesture; a cancel puts them all back. */
   edit: EditGesture | undefined;
 }
@@ -89,7 +92,7 @@ class ShapeTool implements ToolHandlers {
   readonly #ctx: ToolContext;
   readonly #spec: ShapeToolSpec;
   readonly #machine = new StateMachine(SHAPE_TOOL_MACHINE, 'idle', refusedMove('shape tool', () => this.#ctx.core.store.sink));
-  #gesture: Gesture = { px: 0, py: 0, sx: 0, sy: 0, id: '', edit: undefined };
+  #gesture: Gesture = { px: 0, py: 0, sx: 0, sy: 0, id: '', sheetBox: undefined, edit: undefined };
 
   constructor(ctx: ToolContext, spec: ShapeToolSpec) {
     this.#ctx = ctx;
@@ -103,11 +106,15 @@ class ShapeTool implements ToolHandlers {
   onDown(s: InputSample): void {
     const camera = this.#ctx.camera();
     const { core } = this.#ctx;
-    if (camera === undefined || core.pages.current === null) return;
+    const page = core.pages.current;
+    if (camera === undefined || page === null) return;
     if (core.editor.state !== 'closed') core.editor.commit();
-    if (!this.#machine.send('down')) return;
     const p = camera.toPage(s.x, s.y);
-    this.#gesture = { px: p.x, py: p.y, sx: s.x, sy: s.y, id: '', edit: undefined };
+    const spec = sheetSpecOf(core.pages.get(page));
+    const sheetBox = spec === undefined ? undefined : sheetAt(spec, p.x, p.y);
+    if (spec !== undefined && sheetBox === undefined) return;
+    if (!this.#machine.send('down')) return;
+    this.#gesture = { px: p.x, py: p.y, sx: s.x, sy: s.y, id: '', sheetBox, edit: undefined };
     core.selection.clear();
   }
 
@@ -187,27 +194,78 @@ class ShapeTool implements ToolHandlers {
     return { x: Math.min(g.px, g.px + dx), y: Math.min(g.py, g.py + dy), props: { w: Math.max(1, Math.abs(dx)), h: Math.max(1, Math.abs(dy)) } };
   }
 
+  #clampLayout(l: { readonly x: number; readonly y: number; readonly props: Record<string, unknown> }): { readonly x: number; readonly y: number; readonly props: Record<string, unknown> } {
+    const box = this.#gesture.sheetBox;
+    if (box === undefined) return l;
+    const spec = this.#spec;
+    const sheetW = box.maxX - box.minX;
+    const sheetH = box.maxY - box.minY;
+    if (spec.layout === 'line') {
+      if (spec.kind === 'arrow') {
+        const start = l.props['start'] as readonly [number, number];
+        const end = l.props['end'] as readonly [number, number];
+        const sx = Math.min(box.maxX, Math.max(box.minX, l.x + start[0]));
+        const sy = Math.min(box.maxY, Math.max(box.minY, l.y + start[1]));
+        const ex = Math.min(box.maxX, Math.max(box.minX, l.x + end[0]));
+        const ey = Math.min(box.maxY, Math.max(box.minY, l.y + end[1]));
+        return { x: sx, y: sy, props: { ...l.props, start: [0, 0], end: [ex - sx, ey - sy] } };
+      }
+      const pts = l.props['points'] as readonly [number, number, number, number];
+      const sx = Math.min(box.maxX, Math.max(box.minX, l.x + pts[0]));
+      const sy = Math.min(box.maxY, Math.max(box.minY, l.y + pts[1]));
+      const ex = Math.min(box.maxX, Math.max(box.minX, l.x + pts[2]));
+      const ey = Math.min(box.maxY, Math.max(box.minY, l.y + pts[3]));
+      return { x: sx, y: sy, props: { ...l.props, points: [0, 0, ex - sx, ey - sy] } };
+    }
+    if (spec.layout === 'note') {
+      const w = Math.min(spec.w, sheetW);
+      const h = Math.min(spec.h, sheetH);
+      return {
+        x: Math.min(box.maxX - w, Math.max(box.minX, l.x)),
+        y: Math.min(box.maxY - h, Math.max(box.minY, l.y)),
+        props: l.props,
+      };
+    }
+    if (spec.layout === 'text') {
+      const rawW = typeof l.props['w'] === 'number' ? l.props['w'] : 120;
+      const x = Math.min(box.maxX - 12, Math.max(box.minX, l.x));
+      const y = Math.min(box.maxY - 24, Math.max(box.minY, l.y));
+      const props = typeof l.props['w'] === 'number' ? { ...l.props, w: Math.max(12, Math.min(rawW, box.maxX - x)) } : l.props;
+      return { x, y, props };
+    }
+    const rawW = typeof l.props['w'] === 'number' ? l.props['w'] : 120;
+    const rawH = typeof l.props['h'] === 'number' ? l.props['h'] : 80;
+    const x0 = Math.min(box.maxX - 1, Math.max(box.minX, l.x));
+    const y0 = Math.min(box.maxY - 1, Math.max(box.minY, l.y));
+    const w = Math.max(1, Math.min(rawW, box.maxX - x0));
+    const h = Math.max(1, Math.min(rawH, box.maxY - y0));
+    return { x: x0, y: y0, props: { ...l.props, w, h } };
+  }
+
   #click(x: number, y: number): void {
     const spec = this.#spec;
     const g = this.#gesture;
     if (spec.layout === 'line') {
       const props = spec.kind === 'arrow' ? { start: [0, 0], end: [spec.w, 0] } : { points: [0, 0, spec.w, 0] };
-      this.#put({ x: g.px - spec.w / 2, y: g.py, props });
+      this.#put(this.#clampLayout({ x: g.px - spec.w / 2, y: g.py, props }));
     } else if (spec.layout === 'text') {
-      this.#put({ x: x, y: y - 16, props: {} });
+      this.#put(this.#clampLayout({ x: x, y: y - 16, props: {} }));
     } else if (spec.layout === 'note') {
-      this.#put({ x: x - spec.w / 2, y: y - spec.h / 2, props: {} });
+      this.#put(this.#clampLayout({ x: x - spec.w / 2, y: y - spec.h / 2, props: {} }));
     } else {
       // the size is the kind's own: a host's kind in a shape tool gets the same rule (design 7.2); 120 by 80 when it has none
       const d = this.#ctx.core.store.kinds.get(spec.kind)?.defaults as { w?: unknown; h?: unknown } | undefined;
       const w = typeof d?.w === 'number' ? d.w : 120;
       const h = typeof d?.h === 'number' ? d.h : 80;
-      this.#put({ x: x - w / 2, y: y - h / 2, props: { w, h } });
+      this.#put(this.#clampLayout({ x: x - w / 2, y: y - h / 2, props: { w, h } }));
     }
   }
 
   #write(x: number, y: number, mods: number): void {
-    const l = this.#layout(x, y, mods);
+    const box = this.#gesture.sheetBox;
+    const cx = box === undefined ? x : Math.min(box.maxX, Math.max(box.minX, x));
+    const cy = box === undefined ? y : Math.min(box.maxY, Math.max(box.minY, y));
+    const l = this.#clampLayout(this.#layout(cx, cy, mods));
     this.#put(l);
   }
 

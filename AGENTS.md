@@ -49,9 +49,9 @@ Where a feature folder and the core design disagree, `docs/features/README.md` a
 
 ## Branches
 
-- Each area builds on its own branch, `feat/<area>`, cut from `integration`.
-- A finished area merges into `integration`. `integration` merges into `main` once, with the product owner's go-ahead.
-- Never push to `main`. Never force-push. Commit only files in your area.
+- Each area builds on its own branch, `feat/<area>`, cut from `integration`. Do not implement a feature on `main`. A commit on `main` or `master` is refused.
+- A finished area moves to `integration`, where it is tested. `integration` moves to `main` once, with the product owner's go-ahead.
+- A push that updates `main` or `master` is refused unless the local branch is `integration` (`tools/githooks/pre-push`). Never force-push. Commit only files in your area.
 
 ## Attribution
 

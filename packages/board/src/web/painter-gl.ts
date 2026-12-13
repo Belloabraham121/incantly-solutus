@@ -17,8 +17,8 @@ import type { ShapeMesh } from '../core/shape-mesh';
 import type { GlyphPart, ShapeItem } from '../core/paint';
 import { boardError, DONE, ok } from '../core/errors';
 import type { BoardResult } from '../core/errors';
-import type { PageBackground } from '../core/types';
-import { TILE_GUTTER, TILE_SIZE, drawBackground2D, drawItems2D } from './painter-2d';
+import type { PageBackground, SheetSpec } from '../core/types';
+import { TILE_GUTTER, TILE_SIZE, drawBackground2D, drawItems2D, drawSheetMask2D, tileMeetsSheetOutside } from './painter-2d';
 import type { ImageLookup, TileRaster } from './painter-2d';
 
 const INK_VERTEX = [
@@ -216,7 +216,7 @@ export class GlRaster implements TileRaster {
    * stay on the GPU, so a tile of ten thousand strokes and a few shapes costs the strokes' triangles, not a path call for
    * each of them (BR-35).
    */
-  #paintLayer(frame: FrameCtx, scale: number, x0: number, y0: number, background: PageBackground | undefined, run: readonly DrawItem[]): BoardResult<undefined> {
+  #paintLayer(frame: FrameCtx, scale: number, x0: number, y0: number, background: PageBackground | undefined, run: readonly DrawItem[], sheet?: SheetSpec, maskOnly = false): BoardResult<undefined> {
     const layer = this.#layer;
     const texture = (layer as unknown as { colorTex?: WebGLTexture }).colorTex;
     if (texture === undefined) return failed('a tile texture');
@@ -233,8 +233,12 @@ export class GlRaster implements TileRaster {
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
-    if (background !== undefined) drawBackground2D(ctx, background, scale, x0, y0);
-    drawItems2D(ctx, run, scale, x0, y0, this.#images);
+    if (maskOnly && sheet !== undefined) {
+      drawSheetMask2D(ctx, scale, x0, y0, TILE_SIZE, sheet);
+    } else {
+      if (background !== undefined || sheet !== undefined) drawBackground2D(ctx, background ?? 'none', scale, x0, y0, TILE_SIZE, sheet);
+      drawItems2D(ctx, run, scale, x0, y0, this.#images);
+    }
     const gl = this.#gl;
     try {
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -331,8 +335,8 @@ export class GlRaster implements TileRaster {
       job = { tile, content, frame: frame.value, next: 0, total: content.total ?? items.length };
       this.#job = job;
       // the paper goes first, under everything
-      if (content.background !== undefined && content.background !== 'none') {
-        const painted = this.#paintLayer(frame.value, scale, x0, y0, content.background, []);
+      if ((content.background !== undefined && content.background !== 'none') || content.sheet !== undefined) {
+        const painted = this.#paintLayer(frame.value, scale, x0, y0, content.background ?? 'none', [], content.sheet);
         if (!painted.ok) return painted;
       }
     }
@@ -430,6 +434,10 @@ export class GlRaster implements TileRaster {
     }
     const sent = this.#flush(frame.value, vcount, icount, uniforms);
     if (!sent.ok) return sent;
+    if (content.sheet !== undefined && n > 0 && tileMeetsSheetOutside(scale, x0, y0, TILE_SIZE, content.sheet)) {
+      const masked = this.#paintLayer(frame.value, scale, x0, y0, undefined, [], content.sheet, true);
+      if (!masked.ok) return masked;
+    }
     const resolved = this.#backend.resolveInto(frame.value, tile.handle as Target);
     return resolved.ok ? DONE : failed('resolving a tile');
   }

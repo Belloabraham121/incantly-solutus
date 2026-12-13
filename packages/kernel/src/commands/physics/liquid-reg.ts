@@ -11,11 +11,12 @@ import { registerFieldReader } from '../../language/compile';
 import { registerValueText } from '../../language/runtime';
 import { T } from '../../language/types';
 import type { Ty } from '../../language/types';
+import { phaseName, phRead } from '../../biology/acid';
 import type { WavesValue } from './liquid';
 import { isLiquidValue, isWaterValue, isWavesValue, liquidLineCheck } from './liquid';
 
 const LIQUID_FIELDS: Readonly<Record<string, Ty>> = { count: T.Number, level: T.Number };
-const WATER_FIELDS: Readonly<Record<string, Ty>> = { level: T.Number };
+const WATER_FIELDS: Readonly<Record<string, Ty>> = { level: T.Number, ph: T.Number, phase: T.Text };
 const WAVES_FIELDS: Readonly<Record<string, Ty>> = { level: T.Number, speed: T.Number, height: { k: 'Function', ret: 'Number', arity: 2 } as Ty };
 
 /** The level of the water under waves now (the rest level raised by what bodies moved aside). */
@@ -58,7 +59,13 @@ export function registerLiquids(): void {
   });
   registerFieldNames('Water', () => Object.keys(WATER_FIELDS));
   registerFieldTyper('Water', (field) => WATER_FIELDS[field]);
-  registerFieldReader('Water', (field, v) => (isWaterValue(v) && field === 'level' ? v.level : undefined));
+  registerFieldReader('Water', (field, v) => {
+    if (!isWaterValue(v)) return undefined;
+    if (field === 'level') return v.level;
+    if (field === 'ph') return phRead(v)?.ph;
+    if (field === 'phase') return phaseName(v.temp);
+    return undefined;
+  });
   registerFieldNames('Waves', () => Object.keys(WAVES_FIELDS));
   registerFieldTyper('Waves', (field) => WAVES_FIELDS[field]);
   registerFieldReader('Waves', (field, v) => {
@@ -77,7 +84,11 @@ export function registerLiquids(): void {
   registerValueText((v) => {
     if (isWavesValue(v)) return `waves, ${v.space ? `${v.nx} by ${v.ny} cells` : `${v.nx} points`}, level ${fmt(meanLevel(v))}, ${fmt(v.speed)} m/s`;
     if (isLiquidValue(v)) return `liquid, ${v.count} drops${Number.isFinite(v.level) ? `, level ${fmt(v.level)}` : ''}`;
-    if (isWaterValue(v)) return `water, level ${fmt(v.level)}`;
+    if (isWaterValue(v)) {
+      const ph = phRead(v)?.ph;
+      const phase = v.temp !== undefined ? phaseName(v.temp) : undefined;
+      return `water, level ${fmt(v.level)}${ph === undefined ? '' : `, pH ${fmt(ph)}`}${phase ? `, ${phase}` : ''}`;
+    }
     return undefined;
   });
   registerTypeStyle('Liquid', { defaults: { color: '#5aa7e8', width: 1, opacity: 0.85 } });
@@ -87,4 +98,7 @@ export function registerLiquids(): void {
   registerNotice('worker_crashed', { code: 'B112', severity: 'info', template: 'The physics worker stopped, so the film goes on here on the page. It is the same film.' });
   // no WebGL 2 for the Space view (host fault webgl_unavailable, errors.md 7): cloth and drops are drawn coarser
   registerNotice('cloth_drawn_coarse', { code: 'B114', severity: 'info', template: '{name} is drawn coarser on this computer; it moves the same.' });
+  registerNotice('henderson_hasselbalch', { code: 'B117', severity: 'info', template: 'The pH is the Henderson-Hasselbalch shortcut.' });
+  registerNotice('ph_off_scale', { code: 'B118', severity: 'warning', template: 'The pH {ph} is off the 0 to 14 scale; the number is kept.' });
+  registerNotice('phase_boundary', { code: 'B119', severity: 'info', template: 'The temperature {temp} K is on a phase boundary.' });
 }

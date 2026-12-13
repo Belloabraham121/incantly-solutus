@@ -11,8 +11,8 @@ import { boardError, ok } from './errors';
 import type { BoardResult } from './errors';
 import { FIRST_KEY, keyBetween } from './fractional';
 import type { Store } from './store';
-import { PAGE_BACKGROUNDS, isBinding, isCamera, isPage } from './types';
-import type { BindingRecord, CameraRecord, Diff, Origin, PageBackground, PageRecord, ShapeRecord } from './types';
+import { PAGE_BACKGROUNDS, PAGE_LAYOUTS, SHEET_COUNT_MAX, isBinding, isCamera, isPage } from './types';
+import type { BindingRecord, CameraRecord, Diff, Origin, PageBackground, PageLayout, PageRecord, ShapeRecord } from './types';
 
 /** B3: `empty` (no page), `single` (one), `several` (2 up to the limit minus one), `full` (the limit). */
 export type PagesState = 'empty' | 'single' | 'several' | 'full';
@@ -22,6 +22,10 @@ export interface AddPageOptions {
   readonly name?: string;
   /** Default `none`. */
   readonly background?: PageBackground;
+  /** Default `'infinite'`. Use `'a4'` or `'letter'` for straight vertical sheets. */
+  readonly layout?: PageLayout;
+  /** Initial sheet count when `layout` is `'a4'` or `'letter'`. Default 1. */
+  readonly sheets?: number;
   /** The page the new one goes after; default the end. */
   readonly after?: string;
 }
@@ -95,7 +99,14 @@ export class Pages {
     if (!position.ok) return position;
     const name = options.name ?? `Page ${this.#sorted.length + 1}`;
     const done = this.#store.change(origin, (tx) => {
-      const page: PageRecord = { id: tx.newId('page'), name, index: position.value, background: options.background ?? 'none' };
+      const page: PageRecord = {
+        id: tx.newId('page'),
+        name,
+        index: position.value,
+        background: options.background ?? 'none',
+        ...(options.layout !== undefined ? { layout: options.layout } : {}),
+        ...(options.sheets !== undefined ? { sheets: options.sheets } : {}),
+      };
       return tx.put(page);
     });
     if (!done.ok) return done;
@@ -159,6 +170,40 @@ export class Pages {
     const index = keyBetween(others[position - 1]?.index ?? null, others[position]?.index ?? null);
     if (!index.ok) return index;
     const done = this.#store.change(origin, (tx) => tx.update(id, { index: index.value }));
+    if (!done.ok) return done;
+    return done.value.value as BoardResult<PageRecord>;
+  }
+
+  /** Switches a page between infinite whiteboard and stacked A4 / Letter sheets. One undo step. */
+  setLayout(id: string, layout: PageLayout, origin: Origin = 'user'): BoardResult<PageRecord> {
+    const page = this.get(id);
+    if (page === undefined) return boardError('bad_argument', `There is no page "${id}".`, { detail: { page: id } });
+    if (!(PAGE_LAYOUTS as readonly unknown[]).includes(layout)) {
+      return boardError('bad_argument', `The layout "${String(layout)}" is not one of ${PAGE_LAYOUTS.join(', ')}.`, { detail: { layout } });
+    }
+    const patch = layout === 'infinite' ? { layout } : { layout, sheets: page.sheets ?? 1 };
+    const done = this.#store.change(origin, (tx) => tx.update(id, patch));
+    if (!done.ok) return done;
+    return done.value.value as BoardResult<PageRecord>;
+  }
+
+  /** Appends one A4 or Letter sheet directly underneath the existing sheets on `id`. One undo step. */
+  addSheet(id: string, origin: Origin = 'user'): BoardResult<PageRecord> {
+    const page = this.get(id);
+    if (page === undefined) return boardError('bad_argument', `There is no page "${id}".`, { detail: { page: id } });
+    if (page.layout === undefined || page.layout === 'infinite') {
+      return boardError('bad_argument', 'Sheets can only be added on an A4 or Letter page.', {
+        hint: 'Switch the page layout to A4 or Letter first.',
+        detail: { page: id },
+      });
+    }
+    const next = (page.sheets ?? 1) + 1;
+    if (next > SHEET_COUNT_MAX) {
+      return boardError('limit', `This page has ${SHEET_COUNT_MAX} sheets, which is the limit.`, {
+        detail: { limit: SHEET_COUNT_MAX, what: 'sheets' },
+      });
+    }
+    const done = this.#store.change(origin, (tx) => tx.update(id, { sheets: next }));
     if (!done.ok) return done;
     return done.value.value as BoardResult<PageRecord>;
   }

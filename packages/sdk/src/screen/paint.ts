@@ -477,9 +477,83 @@ export function paintItem(ctx: Ctx, vp: Viewport, it: SceneItem, hits: Hit[]): v
     case 'DiscreteDistribution':
       paintDist(ctx, vp, v as { spec: { discrete: boolean; pdf: (p: readonly number[], x: number) => number }; params: readonly number[] }, c);
       return;
+    case 'Life':
+      paintLife(ctx, vp, v, c, it, hits);
+      return;
     default:
       return;
   }
+}
+
+const CELL_NAME: Readonly<Record<string, string>> = {
+  animal: 'Animal cell',
+  plant: 'Plant cell',
+  'plant-guard': 'Guard cell',
+  macrophage: 'Macrophage',
+  bacterium: 'Bacterium',
+  rbc: 'Red blood cell',
+};
+
+const PART_NAME: Readonly<Record<string, string>> = {
+  nucleus: 'nucleus',
+  mitochondria: 'mitochondrion',
+  chloroplast: 'chloroplast',
+  vacuole: 'vacuole',
+  nucleoid: 'nucleoid',
+};
+
+/** One cell: a membrane, a wall when the preset has one, the organelle recipe, and the names of those parts. */
+function paintLife(ctx: Ctx, vp: Viewport, v: unknown, c: string, it: SceneItem, hits: Hit[]): void {
+  const o = v as { x?: number; y?: number; r?: number; aspect?: number; wall?: boolean; species?: string; condition?: string; organs?: readonly { x: number; y: number; s: number; kind: string }[] };
+  if (typeof o.x !== 'number' || typeof o.y !== 'number' || typeof o.r !== 'number' || !(o.r > 0)) return;
+  const aspect = o.aspect ?? 1;
+  const lysed = o.condition === 'lysed';
+  const ring = (cx: number, cy: number, rx: number, ry: number, fill: number, width: number, dashed = false): void => {
+    if (!(rx > 0.4 && ry > 0.4)) return;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = alpha(c, fill);
+    ctx.fill();
+    ctx.strokeStyle = c;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dashed ? [8, 6] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  const rx = o.r * vp.ppu;
+  const ry = o.r * aspect * vp.ppuY;
+  if (o.wall) ring(vp.px(o.x), vp.py(o.y), rx, ry, 0.05, 3);
+  const inset = o.wall ? 0.88 : 1;
+  ring(vp.px(o.x), vp.py(o.y), rx * inset, ry * inset, 0.1, 2.25, lysed);
+  for (const g of o.organs ?? []) {
+    const gr = g.s * o.r * Math.min(1, aspect);
+    ring(vp.px(o.x + g.x * o.r), vp.py(o.y + g.y * o.r * aspect), gr * vp.ppu, gr * vp.ppuY, g.kind === 'vacuole' ? 0.05 : 0.28, 1.5);
+  }
+  const ink = (text: string, x: number, y: number, size: number, baseline: CanvasTextBaseline): void => {
+    ctx.font = `600 ${size}px Inter, "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = baseline;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = '#1f2430';
+    ctx.fillText(text, x, y);
+  };
+  const species = CELL_NAME[o.species ?? ''] ?? 'Cell';
+  const title = lysed ? `${species}, lysed` : species;
+  ink(title, vp.px(o.x), vp.py(o.y + o.r * aspect) - 10, o.r >= 1.6 ? 16 : 13, 'bottom');
+  if (o.r >= 1.2) {
+    const seen = new Set<string>();
+    for (const g of o.organs ?? []) {
+      const part = PART_NAME[g.kind];
+      if (!part || seen.has(g.kind)) continue;
+      seen.add(g.kind);
+      ink(part, vp.px(o.x + g.x * o.r), vp.py(o.y + g.y * o.r * aspect), 13, 'middle');
+    }
+    if (o.wall) ink('wall', vp.px(o.x - o.r - 0.45), vp.py(o.y), 13, 'middle');
+  }
+  hits.push({ k: 'circle', x: vp.px(o.x), y: vp.py(o.y), r: Math.max(12, Math.min(rx, ry)), text: `${it.name}: ${o.species ?? 'cell'}, ${o.condition ?? ''}`, id: it.id });
 }
 
 function arrow(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, c: string): void {
@@ -1186,6 +1260,16 @@ export function sceneBounds(items: readonly SceneItem[]): { x0: number; x1: numb
       add(s.b.x, s.b.y);
     } else if (it.type === 'Polygon') {
       for (const p of (v as { pts: Pt[] }).pts) add(p.x, p.y);
+    } else if (it.type === 'Life') {
+      const c = v as { x: number; y: number; r: number; aspect?: number };
+      const reach = c.r * Math.max(1, c.aspect ?? 1);
+      add(c.x - reach, c.y - reach);
+      add(c.x + reach, c.y + reach + 0.7);
+    } else if (it.type === 'Function' && (v as { schema?: string }).schema === 'Grow') {
+      const g = v as { n0: number; r: number; k: number };
+      const span = g.r > 0 ? Math.min(40, Math.max(5, 5 / g.r)) : 10;
+      add(0, 0);
+      add(span, Math.max(g.n0, g.k));
     } else if (isPhysicsItem(it)) {
       // bodies by their shape now, joints by their ends
       for (const x of Array.isArray(v) ? v : [v]) {

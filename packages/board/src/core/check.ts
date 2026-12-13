@@ -7,7 +7,7 @@ import { isKey } from './fractional';
 import { boardError, ok, recordInvalid, withDetail } from './errors';
 import type { BoardResult } from './errors';
 import type { KindRegistry } from './kinds/def';
-import { ASSET_BYTES_MAX, PAGE_BACKGROUNDS, recordTypeOf } from './types';
+import { ASSET_BYTES_MAX, PAGE_BACKGROUNDS, PAGE_LAYOUTS, SHEET_COUNT_MAX, recordTypeOf } from './types';
 import type { BoardRecord, RecordType } from './types';
 
 export const ZOOM_MIN = 0.05;
@@ -25,6 +25,10 @@ const FIELDS: Readonly<Record<RecordType, readonly string[]>> = {
   camera: ['id', 'page', 'x', 'y', 'zoom'],
   binding: ['id', 'kind', 'from', 'to', 'props'],
   asset: ['id', 'mime', 'size', 'data'],
+};
+
+const OPTIONAL_FIELDS: Readonly<Partial<Record<RecordType, readonly string[]>>> = {
+  page: ['layout', 'sheets'],
 };
 
 /**
@@ -56,8 +60,11 @@ export function checkRecord(record: unknown, kinds: KindRegistry, options: Check
   if (type === undefined) {
     return recordInvalid(id, 'id', `"${id}" does not start with shape:, page:, camera:, binding: or asset:.`);
   }
+  const optional = OPTIONAL_FIELDS[type];
   for (const key of Object.keys(record)) {
-    if (!FIELDS[type].includes(key)) return recordInvalid(id, key, `A ${type} record has no field "${key}".`);
+    if (!FIELDS[type].includes(key) && !(optional !== undefined && optional.includes(key))) {
+      return recordInvalid(id, key, `A ${type} record has no field "${key}".`);
+    }
   }
   const missing = FIELDS[type].find((f) => !(f in record) || (record[f] === undefined && f !== 'props'));
   if (missing !== undefined) return recordInvalid(id, missing, `The ${type} "${id}" is missing "${missing}".`);
@@ -122,6 +129,14 @@ function checkPage(id: string, r: Record<string, unknown>): BoardResult<BoardRec
   if (!isKey(r['index'])) return recordInvalid(id, 'index', `"index" of "${id}" must be an order key (digits and letters, not ending in 0).`);
   if (!(PAGE_BACKGROUNDS as readonly unknown[]).includes(r['background'])) {
     return recordInvalid(id, 'background', `"background" of "${id}" must be one of ${PAGE_BACKGROUNDS.join(', ')}.`);
+  }
+  const layout = r['layout'];
+  if (layout !== undefined && !(PAGE_LAYOUTS as readonly unknown[]).includes(layout)) {
+    return recordInvalid(id, 'layout', `"layout" of "${id}" must be one of ${PAGE_LAYOUTS.join(', ')}.`);
+  }
+  const sheets = r['sheets'];
+  if (sheets !== undefined && (typeof sheets !== 'number' || !Number.isInteger(sheets) || sheets < 1 || sheets > SHEET_COUNT_MAX)) {
+    return recordInvalid(id, 'sheets', `"sheets" of "${id}" must be a whole number from 1 to ${SHEET_COUNT_MAX}.`);
   }
   return ok(Object.freeze({ ...r }) as unknown as BoardRecord);
 }

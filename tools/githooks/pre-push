@@ -1,0 +1,33 @@
+#!/bin/sh
+# main and master are updated only by a push of the integration branch.
+# Feature work is tested on integration first. A force update of main is refused.
+
+zero=0000000000000000000000000000000000000000
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      name=${remote_ref#refs/heads/}
+      case "$local_ref" in
+        refs/heads/integration)
+          if [ "$local_sha" = "$zero" ]; then
+            echo "Refusing to delete ${name}." >&2
+            exit 1
+          fi
+          if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+            echo "Refusing a non-fast-forward update of ${name}." >&2
+            echo "Main moves forward from integration. It is not force-pushed." >&2
+            exit 1
+          fi
+          ;;
+        *)
+          echo "Refusing to push ${local_ref} to ${name}." >&2
+          echo "Test the work on integration first. Main is updated only by pushing the integration branch." >&2
+          exit 1
+          ;;
+      esac
+      ;;
+  esac
+done
+
+exit 0
