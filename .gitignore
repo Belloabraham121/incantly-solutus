@@ -12,3 +12,6 @@ test-results/
 packages/kernel/wasm/target/
 playwright-report/
 .vercel
+
+# Design notes stay on this machine. Already tracked files under docs/ remain in history; new files are not added.
+docs/

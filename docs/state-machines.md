@@ -2515,3 +2515,34 @@ message leaves it on. Where the browser has no speech recognition the button is 
 
 Each app keeps its own chats. Switching app shows that app's chat and leaves the one in progress writing to the chat
 it started in. The dock stays open.
+
+## biology: one cell and the phase of water
+
+Written with the first life slice. Both tables are the only way those states change.
+
+### LIFE_MACHINE (`packages/kernel/src/biology/cell.ts`)
+
+| State | Holds |
+|---|---|
+| intact | the cell's volume is at or under 1.8 times its reference volume |
+| lysed | the volume would have passed that line; the volume rate stays 0 |
+
+| From | Event | Guard | To |
+|---|---|---|---|
+| intact | swell | equilibrium volume > 1.8 Vref | lysed |
+| lysed | | | |
+
+Lysis does not reverse.
+
+### PHASE_MACHINE (`packages/kernel/src/biology/acid.ts`)
+
+Omitted temperature stays liquid. The label at a boundary does not move the water level.
+
+| From | Event | Guard | To |
+|---|---|---|---|
+| solid | melt | T ≥ 273.15 K | liquid |
+| liquid | freeze | T < 273.15 K | solid |
+| liquid | boil | T ≥ 373.12 K | gas |
+| gas | condense | T < 373.12 K | liquid |
+
+A readout starts from liquid and sends `freeze` or `boil`. 273.15 K is liquid. 373.12 K is gas.

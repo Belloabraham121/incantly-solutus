@@ -2,9 +2,12 @@
 export { boardError, DONE, isBoardError, ok, okWith, recordInvalid, withDetail } from './errors';
 export type { BoardError, BoardErrorKind, BoardNotice, BoardOk, BoardResult } from './errors';
 export { copyProps } from './copy';
-export { ASSET_BYTES_MAX, DEFAULT_LIMITS, ORIGINS, PAGE_BACKGROUNDS, RECORD_TYPES, isAsset, isBinding, isCamera, isPage, isShape, recordTypeOf } from './types';
+export {
+  ASSET_BYTES_MAX, DEFAULT_LIMITS, ORIGINS, PAGE_BACKGROUNDS, PAGE_LAYOUTS, RECORD_TYPES, SHEET_COUNT_MAX, SHEET_DIMENSIONS,
+  insetSheetBox, isAsset, isBinding, isCamera, isPage, isShape, nearestSheetBox, recordTypeOf, sheetAt, sheetBoxOf, sheetSpecOf,
+} from './types';
 export type {
-  AssetRecord, BindingRecord, BoardRecord, Bounds, CameraRecord, Diff, Limits, Origin, PageBackground, PageRecord, RecordType, ShapeRecord, Update,
+  AssetRecord, BindingRecord, BoardRecord, Bounds, CameraRecord, Diff, Limits, Origin, PageBackground, PageLayout, PageRecord, RecordType, ShapeRecord, SheetSpec, Update,
 } from './types';
 export { FIRST_KEY, isKey, keyBetween, keysBetween } from './fractional';
 export {

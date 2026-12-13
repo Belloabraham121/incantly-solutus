@@ -19,7 +19,7 @@ import { parseColor } from './kinds/ink';
 import { refusedMove } from './errors';
 import type { BoardResult, ErrorSink } from './errors';
 import type { PageIndex } from './page-index';
-import type { Bounds, Diff, PageBackground, ShapeRecord } from './types';
+import type { Bounds, Diff, PageBackground, ShapeRecord, SheetSpec } from './types';
 import { isShape } from './types';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -374,6 +374,8 @@ export interface TileContent {
   readonly items: readonly DrawItem[];
   /** The page's paper, drawn under the items in each tile (BR-18); absent or `none` for plain. */
   readonly background?: PageBackground;
+  /** Stacked A4 or Letter sheet geometry; undefined for an infinite whiteboard page. */
+  readonly sheet?: SheetSpec;
   /**
    * A tile with many shapes is made in slices (BR-73): `items` holds the first ones, `total` is how many shapes the whole tile
    * has (at most), and `more(count)` makes the items of up to `count` more shapes, appends them to `items` and says whether

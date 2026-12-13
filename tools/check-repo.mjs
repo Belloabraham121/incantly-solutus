@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = process.cwd();
@@ -86,6 +86,36 @@ if (existsSync(join(root, '.gitignore'))) {
     if (line === '' || line.startsWith('#') || line.startsWith('!')) return;
     if (/(^|\/)\.kiro(\/|\*|$)/.test(line) || line === '.*' || line === '.k*') problems.push(`.gitignore line ${i + 1} ("${line}") would ignore .kiro; .kiro must stay in the repository.`);
   });
+}
+
+// 4. Branch hooks stay installed, and they keep the integration rule.
+const hookSrc = join(root, 'tools/githooks');
+for (const name of ['pre-commit', 'pre-push']) {
+  const src = join(hookSrc, name);
+  if (!existsSync(src)) {
+    problems.push(`tools/githooks/${name} is missing.`);
+    continue;
+  }
+  const body = readFileSync(src);
+  if (name === 'pre-push' && (!body.includes('refs/heads/integration') || !body.includes('refs/heads/main'))) {
+    problems.push('tools/githooks/pre-push must refuse an update of main unless the local branch is integration.');
+  }
+  if (name === 'pre-commit' && !body.includes('main|master')) {
+    problems.push('tools/githooks/pre-commit must refuse a commit on main.');
+  }
+  const gitDir = join(root, '.git');
+  if (!existsSync(gitDir) || !statSync(gitDir).isDirectory()) continue;
+  const dest = join(gitDir, 'hooks', name);
+  let installed;
+  try {
+    installed = readFileSync(dest).equals(body);
+  } catch {
+    installed = false;
+  }
+  if (!installed) {
+    copyFileSync(src, dest);
+    chmodSync(dest, 0o755);
+  }
 }
 
 if (problems.length > 0) {

@@ -40,6 +40,7 @@ import { JOINT_COMMANDS, MEASURE_COMMANDS, isJointValue } from './joints';
 import { VEHICLE_COMMANDS, isVehicleValue, isWheel3Value, isWheelValue } from './vehicle';
 import { registerLiquids } from './liquid-reg';
 import { LIQUID_COMMANDS } from './liquid';
+import { LIFE_COMMANDS, registerLife } from './life';
 import { registerSmoke } from './smoke-reg';
 import { SMOKE_COMMANDS, SMOKE_MAX_WIND } from './smoke';
 import { registerFire } from './fire-reg';
@@ -1057,6 +1058,7 @@ let registered = false;
 export function registerPhysics(registry: CommandRegistry): void {
   registry.registerAll([...PHYSICS_COMMANDS, ...JOINT_COMMANDS, ...MEASURE_COMMANDS, ...VEHICLE_COMMANDS]);
   registry.registerAll(LIQUID_COMMANDS);
+  registry.registerAll(LIFE_COMMANDS);
   registry.registerAll(SMOKE_COMMANDS);
   registry.registerAll(FIRE_COMMANDS);
   registry.registerAll(CLOTH_COMMANDS);
@@ -1147,6 +1149,7 @@ export function registerPhysics(registry: CommandRegistry): void {
   registerNotice('physics_behind', { code: 'B110', severity: 'info', template: 'The film plays slower than real time on this computer; it is the same film.' });
   registerNotice('broken', { code: 'B111', severity: 'info', template: '{name} broke at t = {t} s.' });
   registerLiquids();
+  registerLife();
   registerSmoke();
   registerFire();
   registerCloth();

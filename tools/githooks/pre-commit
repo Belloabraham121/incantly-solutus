@@ -1,0 +1,13 @@
+#!/bin/sh
+# A feature is not implemented on main. Finish it on its own branch, then move it to integration for testing.
+
+branch=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+case "$branch" in
+  main|master)
+    echo "Refusing a commit on ${branch}." >&2
+    echo "Implement on a feature branch cut from integration. When it is done, move it to integration and test it there." >&2
+    echo "Main is updated from integration after that test." >&2
+    exit 1
+    ;;
+esac
+exit 0

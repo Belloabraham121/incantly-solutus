@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultTools, mountBoardView } from '../../src/index';
-import type { BoardError, BoardView } from '../../src/index';
+import type { BoardError, BoardView, ShapeRecord } from '../../src/index';
 import { drawPath, installCanvas2d, line, sample } from './ink-helpers';
 import type { FakeCanvas } from './ink-helpers';
 
@@ -263,6 +263,70 @@ describe('the page bar (ui.md Layout and Pages; R3.1, R3.2; B13)', () => {
     addButton().click();
     expect(v.core.live.state).toBe('idle');
     expect(v.core.store.all('shape')).toHaveLength(0);
+  });
+
+  it('the + button adds a sheet underneath in A4/Letter layout and a new page in Whiteboard layout', () => {
+    const v = mount();
+    const first = v.core.pages.current as string;
+    expect(v.setLayout('a4').ok).toBe(true);
+    const plus = pageBar().querySelector('button[aria-label="+ Page below"]') as HTMLButtonElement;
+    expect(plus).not.toBeNull();
+    plus.click();
+    expect(v.core.pages.list()).toHaveLength(1);
+    expect(v.core.pages.get(first)?.sheets).toBe(2);
+    expect(v.setLayout('infinite').ok).toBe(true);
+    addButton().click();
+    expect(v.core.pages.list()).toHaveLength(2);
+  });
+
+  it('scrolling briskly in A4 layout pans smoothly downward without zooming or bouncing', () => {
+    const v = mount();
+    expect(v.setLayout('a4').ok).toBe(true);
+    expect(v.addSheet().ok).toBe(true);
+    v.core.camera?.moveTo(v.core.camera.x, 0, v.core.camera.zoom, 0);
+    v.render(0);
+    const surface = container.querySelector('.ib-surface') as HTMLElement;
+    const startZoom = v.core.camera?.zoom ?? 0;
+    let prevY = v.core.camera?.y ?? 0;
+    for (const dy of [20, 48, 120, 60, 15]) {
+      surface.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaX: 0, deltaMode: 0, bubbles: true, cancelable: true }));
+      v.render(16);
+      expect(v.core.camera?.zoom).toBe(startZoom);
+      expect(v.core.camera?.y).toBeGreaterThan(prevY);
+      prevY = v.core.camera?.y ?? prevY;
+    }
+  });
+
+  it('in A4/Letter layout, strokes and shapes cannot start outside the paper and clamp at the sheet border', () => {
+    const v = mount();
+    expect(v.setLayout('a4').ok).toBe(true);
+    v.render(0);
+    const cam = v.core.camera!;
+    // Press outside the A4 left edge (-397): x = -430 in page units
+    const outScreen = cam.toScreen(-430, 100);
+    v.host.sample(sample({ x: outScreen.x, y: outScreen.y, phase: 'down' }));
+    v.host.sample(sample({ x: outScreen.x + 20, y: outScreen.y + 20, phase: 'move', time: 8 }));
+    v.host.sample(sample({ x: outScreen.x + 20, y: outScreen.y + 20, phase: 'up', time: 16 }));
+    expect(v.core.store.all('shape')).toHaveLength(0);
+
+    // Rectangle tool: press outside sheet creates nothing; press inside and drag past right edge (+397) clamps to <= 397
+    expect(v.host.setTool('rect').ok).toBe(true);
+    v.host.sample(sample({ x: outScreen.x, y: outScreen.y, phase: 'down', time: 24 }));
+    v.host.sample(sample({ x: outScreen.x + 40, y: outScreen.y + 40, phase: 'move', time: 32 }));
+    v.host.sample(sample({ x: outScreen.x + 40, y: outScreen.y + 40, phase: 'up', time: 40 }));
+    expect(v.core.store.all('shape')).toHaveLength(0);
+
+    const inStart = cam.toScreen(100, 100);
+    const farRight = cam.toScreen(600, 260);
+    v.host.sample(sample({ x: inStart.x, y: inStart.y, phase: 'down', time: 48 }));
+    v.host.sample(sample({ x: farRight.x, y: farRight.y, phase: 'move', time: 56 }));
+    v.host.sample(sample({ x: farRight.x, y: farRight.y, phase: 'up', time: 64 }));
+    const shapes = v.core.store.all('shape');
+    expect(shapes).toHaveLength(1);
+    const rect = shapes[0] as ShapeRecord;
+    const props = rect.props as { w: number; h: number };
+    expect(rect.x).toBeGreaterThanOrEqual(-397);
+    expect(rect.x + props.w).toBeLessThanOrEqual(397 + 1e-6);
   });
 });
 

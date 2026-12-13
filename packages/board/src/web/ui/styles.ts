@@ -6,6 +6,7 @@ export const STYLE_ID = 'incantly-board-view-style';
 
 export const CSS = `
 .ib-view{position:relative;width:100%;height:100%;min-height:200px;overflow:hidden;background:var(--ib-bg,#fbfbfa);color:var(--ib-fg,#1f2430);font:13px/1.3 var(--ib-font,system-ui,sans-serif);user-select:none;-webkit-user-select:none}
+.ib-view[data-layout=a4],.ib-view[data-layout=letter]{background:#e9ecf1}
 .ib-surface{position:absolute;inset:0;outline:none;cursor:crosshair}
 .ib-bar{position:absolute;display:flex;align-items:center;gap:4px;padding:4px;background:var(--ib-panel,#fff);border:1px solid var(--ib-border,#d5d7dd);border-radius:var(--ib-radius,10px);box-shadow:0 2px 8px var(--ib-shadow,rgba(15,23,42,.12));color:var(--ib-fg,#1f2430)}
 .ib-bar button,.ib-bar select{font:inherit;border:1px solid transparent;border-radius:7px;background:transparent;padding:5px 9px;cursor:pointer;color:inherit}
@@ -38,6 +39,7 @@ export const CSS = `
 .ib-list{position:absolute;left:0;top:100%;margin-top:6px;min-width:170px;background:var(--ib-panel,#fff);border:1px solid var(--ib-border,#d5d7dd);border-radius:var(--ib-radius,10px);box-shadow:0 6px 18px var(--ib-shadow,rgba(15,23,42,.16));padding:4px;display:flex;flex-direction:column;z-index:6}
 .ib-list button{text-align:start}
 .ib-zoom{right:12px;bottom:14px}
+.ib-zoom[hidden]{display:none}
 .ib-zoom output{min-width:46px;text-align:center}
 .ib-size{width:90px}
 .ib-actions{left:0;right:0;margin:0 auto;top:12px;width:max-content;max-width:calc(100% - 340px);gap:2px;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}

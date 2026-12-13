@@ -11,6 +11,7 @@ import { boxEdges, clipFace, clipSegment, inBox } from './clip3';
 import type { Box3 } from './clip3';
 
 type V3 = space.V3;
+
 const { add, dot, frameOf, fromFrame, isV3, scale, sub, unit } = space;
 
 export interface PointItem {

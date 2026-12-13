@@ -34,6 +34,74 @@ export interface ShapeRecord<K extends string = string, P = unknown> {
 export type PageBackground = 'none' | 'grid' | 'dots' | 'lines';
 export const PAGE_BACKGROUNDS: readonly PageBackground[] = ['none', 'grid', 'dots', 'lines'];
 
+/** Infinite whiteboard plane or a vertical stack of fixed-size paper sheets (A4 or US Letter). */
+export type PageLayout = 'infinite' | 'a4' | 'letter';
+export const PAGE_LAYOUTS: readonly PageLayout[] = ['infinite', 'a4', 'letter'];
+
+export const SHEET_COUNT_MAX = 100;
+
+export interface SheetSpec {
+  readonly layout: 'a4' | 'letter';
+  readonly width: number;
+  readonly height: number;
+  readonly gap: number;
+  readonly count: number;
+}
+
+/** Standard 96-DPI page-unit dimensions for stacked paper sheets. */
+export const SHEET_DIMENSIONS: Readonly<Record<'a4' | 'letter', Readonly<{ width: number; height: number; gap: number }>>> = Object.freeze({
+  a4: Object.freeze({ width: 794, height: 1123, gap: 48 }),
+  letter: Object.freeze({ width: 816, height: 1056, gap: 48 }),
+});
+
+/** Resolved sheet geometry for an A4 or Letter page, or undefined for an infinite whiteboard page. */
+export function sheetSpecOf(page: Pick<PageRecord, 'layout' | 'sheets'> | undefined): SheetSpec | undefined {
+  if (page === undefined || page.layout === undefined || page.layout === 'infinite') return undefined;
+  const dims = SHEET_DIMENSIONS[page.layout];
+  const count = Math.max(1, Math.min(SHEET_COUNT_MAX, page.sheets ?? 1));
+  return { layout: page.layout, width: dims.width, height: dims.height, gap: dims.gap, count };
+}
+
+/** Axis-aligned page-unit bounds of sheet `index` (0-based) in a vertical stack. */
+export function sheetBoxOf(spec: SheetSpec, index: number): Bounds {
+  const halfW = spec.width / 2;
+  const top = index * (spec.height + spec.gap);
+  return { minX: -halfW, minY: top, maxX: halfW, maxY: top + spec.height };
+}
+
+/** Bounds of the sheet containing page point `(px, py)`, or undefined when `(px, py)` lies on the backdrop or inter-sheet gap. */
+export function sheetAt(spec: SheetSpec, px: number, py: number): Bounds | undefined {
+  const halfW = spec.width / 2;
+  if (px < -halfW || px > halfW || py < 0) return undefined;
+  const pitch = spec.height + spec.gap;
+  const idx = Math.floor(py / pitch);
+  if (idx < 0 || idx >= spec.count) return undefined;
+  const top = idx * pitch;
+  if (py > top + spec.height) return undefined;
+  return { minX: -halfW, minY: top, maxX: halfW, maxY: top + spec.height };
+}
+
+/** Bounds of the stacked sheet nearest vertically to page `py`. */
+export function nearestSheetBox(spec: SheetSpec, py: number): Bounds {
+  const pitch = spec.height + spec.gap;
+  const raw = Math.floor((py + spec.gap / 2) / pitch);
+  const idx = Math.max(0, Math.min(spec.count - 1, raw));
+  return sheetBoxOf(spec, idx);
+}
+
+/** Inset a box by `pad` on every side (clamped to its center when smaller than `2 * pad`). */
+export function insetSheetBox(box: Bounds, pad: number): Bounds {
+  const p = Math.max(0, pad);
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
+  return {
+    minX: Math.min(cx, box.minX + p),
+    minY: Math.min(cy, box.minY + p),
+    maxX: Math.max(cx, box.maxX - p),
+    maxY: Math.max(cy, box.maxY - p),
+  };
+}
+
 export interface PageRecord {
   /** `page:…` */
   readonly id: string;
@@ -41,6 +109,10 @@ export interface PageRecord {
   /** Fractional order key among the pages. */
   readonly index: string;
   readonly background: PageBackground;
+  /** Default `'infinite'` (endless whiteboard). `'a4'` or `'letter'` stacks fixed-size sheets vertically. */
+  readonly layout?: PageLayout;
+  /** Number of stacked sheets when `layout` is `'a4'` or `'letter'` (1 to 100). */
+  readonly sheets?: number;
 }
 
 /** The saved camera of a page: the page point at the top-left of the screen, and the zoom. */
