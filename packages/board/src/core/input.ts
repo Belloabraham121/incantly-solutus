@@ -67,6 +67,8 @@ export interface WheelInput {
   readonly dx: number;
   readonly dy: number;
   readonly zoom: boolean;
+  /** True only for explicit Ctrl/Cmd+wheel or trackpad pinch (not a plain mouse-wheel notch). */
+  readonly pinch?: boolean;
   readonly time: number;
 }
 

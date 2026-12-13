@@ -442,14 +442,17 @@ describe('the 8 resize handles (ui.md; design 7.4)', () => {
     expect(plain(get(rig, a.id))).toBe(plain(before));
   });
 
-  it('a side cannot be dragged across the other: the shape stays at least a unit wide', () => {
+  it('dragging a side across the opposite edge flips the shape smoothly across the stationary edge', () => {
     const rig = shapeRig();
     const a = solid(rig, 100, 100);
     rig.core.selection.set([a.id]);
     pull(rig, 'e', -300, 0);
     const d = dims(rig, a.id);
-    expect(d.w).toBeGreaterThanOrEqual(1);
-    expect(d.x).toBe(100);
+    expect(d.x).toBe(-100);
+    expect(d.w).toBe(200);
+    // stopping right on top of the stationary edge still keeps the shape at least 1 unit wide
+    pull(rig, 'w', 200, 0);
+    expect(dims(rig, a.id).w).toBeGreaterThanOrEqual(1);
   });
 
   it('the handle of a turned shape moves along the shape axes: a rect turned a quarter turn grows on its own width', () => {

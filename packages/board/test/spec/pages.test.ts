@@ -389,4 +389,21 @@ describe('integrity of shapes and pages', () => {
     expect(rec).toMatchObject({ id: p.id, name: 'A', background: 'none' });
     expect(typeof (rec as { index: string }).index).toBe('string');
   });
+
+  it('switches a page between infinite, a4, and letter layouts and stacks sheets underneath with undo', () => {
+    const b = makeBoard();
+    expect(b.pages.get(b.page)?.layout).toBeUndefined();
+    const a4 = must(b.pages.setLayout(b.page, 'a4'));
+    expect(a4.layout).toBe('a4');
+    expect(a4.sheets).toBe(1);
+    const two = must(b.pages.addSheet(b.page));
+    expect(two.sheets).toBe(2);
+    must(b.history.undo());
+    expect(b.pages.get(b.page)?.sheets).toBe(1);
+    const letter = must(b.pages.setLayout(b.page, 'letter'));
+    expect(letter.layout).toBe('letter');
+    const back = must(b.pages.setLayout(b.page, 'infinite'));
+    expect(back.layout).toBe('infinite');
+    expect(b.pages.addSheet(b.page).ok).toBe(false);
+  });
 });

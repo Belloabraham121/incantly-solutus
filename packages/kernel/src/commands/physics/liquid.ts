@@ -14,6 +14,7 @@ import { MAX_DROPS, fillRegion, restLevel, spacingFor } from '../../physics/flui
 import type { Region3 } from '../../physics/fluid3';
 import { fillRegion3, restLevel3, spacingFor3 } from '../../physics/fluid3';
 import { MAX_WAVE_SIDE, WAVE_DAMPING } from '../../physics/waves';
+import { onPhaseBoundary, phRead } from '../../biology/acid';
 import { solid3Of } from './body3';
 
 declare module '../../contracts/values' {
@@ -27,6 +28,9 @@ declare module '../../contracts/errors' {
   interface AreaNoticeKinds {
     worker_crashed: true;
     cloth_drawn_coarse: true;
+    henderson_hasselbalch: true;
+    ph_off_scale: true;
+    phase_boundary: true;
   }
 }
 
@@ -77,6 +81,18 @@ export interface WaterValue {
   /** The water's walls; none for water everywhere below the level. */
   readonly region?: readonly Pt2[];
   readonly density: number;
+  /**
+   * Acid and phase, read when `water.ph` or `water.phase` is read. Density stays 1. The liquid step
+   * and buoyancy do not read these.
+   */
+  readonly ka?: number;
+  readonly kb?: number;
+  readonly conc?: number;
+  readonly salt?: number;
+  readonly strong?: boolean;
+  readonly temp?: number;
+  readonly va?: number;
+  readonly titrant?: number;
 }
 
 /**
@@ -130,6 +146,8 @@ export function isWaterValue(v: unknown): v is WaterValue {
 
 const P = (name: string, type: string, extra: Partial<ParamSpec> = {}): ParamSpec => ({ name, type, ...extra });
 const named = (name: string, type: string): ParamSpec => P(name, type, { optional: true, named: true });
+/** Acid and phase on the water that already exists. The liquid step does not read them. */
+const ACID: readonly ParamSpec[] = [named('ka', 'Number'), named('kb', 'Number'), named('conc', 'Number'), named('salt', 'Number'), named('strong', 'Bool'), named('temp', 'Number'), named('va', 'Number'), named('titrant', 'Number')];
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
 /** A tap lets out at most this many drops unless `max` says otherwise. */
@@ -309,18 +327,20 @@ export const LIQUID_COMMANDS: readonly CommandSpec[] = [
     group: 'physics',
     forms: [
       {
-        params: [P('level', 'Number')],
+        params: [P('level', 'Number'), ...ACID],
         returns: 'Water',
-        summary: 'still water everywhere below a height: bodies float by Archimedes\' rule',
+        summary: 'still water everywhere below a height: bodies float by Archimedes\' rule. ka, conc, salt, strong and temp set the pH and phase readouts',
         explain: '{name} is water up to y = {0}',
-        rule: () => ({ run: (call: RuleCall) => waterValue(call, undefined, call.values[0]) }),
+        check: (c) => checkAcid(c, 1),
+        rule: () => ({ run: (call: RuleCall) => waterValue(call, undefined, call.values[0], 1) }),
       },
       {
-        params: [P('region', 'Polygon'), P('level', 'Number')],
+        params: [P('region', 'Polygon'), P('level', 'Number'), ...ACID],
         returns: 'Water',
-        summary: 'still water inside a region, up to a height: a tank or a glass',
+        summary: 'still water inside a region, up to a height: a tank or a glass. ka, conc, salt, strong and temp set the pH and phase readouts',
         explain: '{name} is water in {0} up to y = {1}',
-        rule: () => ({ run: (call: RuleCall) => waterValue(call, call.values[0], call.values[1]) }),
+        check: (c) => checkAcid(c, 2),
+        rule: () => ({ run: (call: RuleCall) => waterValue(call, call.values[0], call.values[1], 2) }),
       },
     ],
   },
@@ -401,15 +421,63 @@ function startValue(spec: LiquidSpec): LiquidValue {
   return { schema: 'Liquid', spec, count: f.xs.length, level: restLevel(f.xs, f.ys, d), xs: Float32Array.from(f.xs), ys: Float32Array.from(f.ys), size: d };
 }
 
-function waterValue(call: RuleCall, region: unknown, level: unknown): unknown {
+/** ka and kb together are refused. A literal pair is caught here; a slider pair is caught when the line runs. */
+function checkAcid(c: FormCheck, at: number): Refusal | undefined {
+  const lit = (i: number): unknown => {
+    const a = c.args[i];
+    return a && !a.omitted ? a.literal : undefined;
+  };
+  const ka = lit(at);
+  const kb = lit(at + 1);
+  if (typeof ka === 'number' && ka > 0 && typeof kb === 'number' && kb > 0) {
+    return { kind: 'bad_argument', message: 'Set ka or kb, not both.', hint: 'A weak acid has ka. A weak base has kb.', param: at + 1, params: { command: 'Water', why: 'ka and kb cannot both be set' } };
+  }
+  return undefined;
+}
+
+function taken(call: RuleCall, v: unknown, label: string, ok: (n: number) => boolean): number | undefined | 'stop' {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'number' || !Number.isFinite(v) || !ok(v)) {
+    call.fail('degenerate', label);
+    return 'stop';
+  }
+  return v;
+}
+
+function waterValue(call: RuleCall, region: unknown, level: unknown, acidAt: number): unknown {
   if (typeof level !== 'number' || !Number.isFinite(level)) return call.fail('input_undefined', 'the water level is undefined');
+  const ka = taken(call, call.values[acidAt], 'ka must be above 0', (n) => n > 0);
+  const kb = taken(call, call.values[acidAt + 1], 'kb must be above 0', (n) => n > 0);
+  const conc = taken(call, call.values[acidAt + 2], 'conc must be 0 or above', (n) => n >= 0);
+  const salt = taken(call, call.values[acidAt + 3], 'salt must be 0 or above', (n) => n >= 0);
+  const temp = taken(call, call.values[acidAt + 5], 'temp is kelvin, 0 or above', (n) => n >= 0);
+  const va = taken(call, call.values[acidAt + 6], 'va must be above 0', (n) => n > 0);
+  const titrant = taken(call, call.values[acidAt + 7], 'titrant must be above 0', (n) => n > 0);
+  if (ka === 'stop' || kb === 'stop' || conc === 'stop' || salt === 'stop' || temp === 'stop' || va === 'stop' || titrant === 'stop') return undefined;
+  const strongBit = call.values[acidAt + 4];
+  if (strongBit !== undefined && typeof strongBit !== 'boolean') return call.fail('degenerate', 'strong is true or false');
+  if (ka !== undefined && kb !== undefined) return call.fail('degenerate', 'set ka or kb, not both');
+  const acid = {
+    ...(ka !== undefined ? { ka } : {}),
+    ...(kb !== undefined ? { kb } : {}),
+    ...(conc !== undefined ? { conc } : {}),
+    ...(salt !== undefined ? { salt } : {}),
+    ...(strongBit === true ? { strong: true } : {}),
+    ...(temp !== undefined ? { temp } : {}),
+    ...(va !== undefined ? { va } : {}),
+    ...(titrant !== undefined ? { titrant } : {}),
+  };
+  const read = phRead(acid);
+  if (read?.shortcut) call.notify('henderson_hasselbalch', {});
+  if (read && (read.ph < 0 || read.ph > 14)) call.notify('ph_off_scale', { ph: Number(read.ph.toFixed(3)) });
+  if (temp !== undefined && onPhaseBoundary(temp)) call.notify('phase_boundary', { temp: Number(temp.toFixed(2)) });
   if (region !== undefined) {
     const pts = ptsOf(region);
     if (!pts) return call.fail('input_undefined', 'the region is undefined');
     if (!(area(pts) > 0)) return call.fail('degenerate', 'the region has no area');
-    return { schema: 'Water', level, region: pts, density: 1 } satisfies WaterValue;
+    return { schema: 'Water', level, region: pts, density: 1, ...acid } satisfies WaterValue;
   }
-  return { schema: 'Water', level, density: 1 } satisfies WaterValue;
+  return { schema: 'Water', level, density: 1, ...acid } satisfies WaterValue;
 }
 
 /** How many drops a line of `Liquid` or `Pour` asks for, when it is a number written in the line. */

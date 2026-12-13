@@ -69,7 +69,7 @@ export class WebInput {
   readonly #predictor = new Predictor();
   readonly #guess = new Float64Array(3);
   readonly #key: Mutable<KeyInput> = { key: '', down: true, shift: false, alt: false, mod: false, repeat: false };
-  readonly #wheel: Mutable<WheelInput> = { x: 0, y: 0, dx: 0, dy: 0, zoom: false, time: 0 };
+  readonly #wheel: Mutable<WheelInput> = { x: 0, y: 0, dx: 0, dy: 0, zoom: false, pinch: false, time: 0 };
   readonly #gesture: Mutable<GestureInput> = { x: 0, y: 0, dx: 0, dy: 0, scale: 1, time: 0 };
   /** Fingers down: their positions, for the two-finger gesture. */
   readonly #touches = new Map<number, { x: number; y: number }>();
@@ -300,14 +300,17 @@ export class WebInput {
     if (e.ctrlKey || e.metaKey) {
       // a trackpad pinch reports small steps with Ctrl held
       w.zoom = true;
+      w.pinch = true;
       w.dx = 0;
       w.dy = e.deltaY * unit * (e.deltaMode === 0 && Math.abs(e.deltaY) < 40 ? 6 : 1);
     } else if (notch) {
       w.zoom = true;
+      w.pinch = false;
       w.dx = 0;
       w.dy = e.deltaY * unit;
     } else {
       w.zoom = false;
+      w.pinch = false;
       w.dx = e.deltaX;
       w.dy = e.deltaY;
     }

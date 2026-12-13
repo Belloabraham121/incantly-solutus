@@ -22,7 +22,8 @@ import type { SelectionFrame } from '../selection-view';
 import { expandGroups, selectionFor, shapeOf } from '../shapes';
 import { GRID_UNITS, SNAP_PX, Snapper } from '../snap';
 import { resizePatch, scalePatches } from '../transform';
-import type { Bounds, ShapeRecord } from '../types';
+import { nearestSheetBox, sheetSpecOf } from '../types';
+import type { Bounds, ShapeRecord, SheetSpec } from '../types';
 import type { ToolContext, ToolDef, ToolHandlers } from './def';
 
 type SelectState = 'idle' | 'pointing' | 'dragging' | 'resizing' | 'rotating' | 'handling' | 'brushing' | 'editing';
@@ -222,6 +223,12 @@ class SelectTool implements ToolHandlers {
     return page?.background === 'grid' || page?.background === 'dots' ? GRID_UNITS : null;
   }
 
+  /** Sheet geometry of the active page when in A4 or Letter layout, or undefined on an infinite whiteboard. */
+  #sheetSpec(): SheetSpec | undefined {
+    const { core } = this.#ctx;
+    return core.pages.current === null ? undefined : sheetSpecOf(core.pages.get(core.pages.current));
+  }
+
   /** The gesture the writes of this press go through; it begins with the first write. */
   #edits(): EditGesture {
     const g = this.#gesture;
@@ -245,6 +252,16 @@ class SelectTool implements ToolHandlers {
       const snap = this.#snapper.snapMove(shiftBox(g.startBox, dx, dy), SNAP_PX / zoom, this.#grid());
       dx += snap.dx;
       dy += snap.dy;
+      const spec = this.#sheetSpec();
+      if (spec !== undefined) {
+        const sheet = nearestSheetBox(spec, (g.startBox.minY + g.startBox.maxY) / 2 + dy);
+        const bw = g.startBox.maxX - g.startBox.minX;
+        const bh = g.startBox.maxY - g.startBox.minY;
+        const sw = sheet.maxX - sheet.minX;
+        const sh = sheet.maxY - sheet.minY;
+        dx = bw <= sw ? Math.min(sheet.maxX - g.startBox.maxX, Math.max(sheet.minX - g.startBox.minX, dx)) : (sheet.minX + sheet.maxX - g.startBox.minX - g.startBox.maxX) / 2;
+        dy = bh <= sh ? Math.min(sheet.maxY - g.startBox.maxY, Math.max(sheet.minY - g.startBox.minY, dy)) : (sheet.minY + sheet.maxY - g.startBox.minY - g.startBox.maxY) / 2;
+      }
     }
     const patches = new Map<string, ShapePatch>();
     for (const o of g.originals) if (!o.locked) patches.set(o.id, { x: o.x + dx, y: o.y + dy });
@@ -252,10 +269,14 @@ class SelectTool implements ToolHandlers {
     this.#ctx.overlay.guides = this.#snapper.guides;
   }
 
-  #resize(x: number, y: number, zoom: number): void {
+  #resize(rawX: number, rawY: number, zoom: number): void {
     const g = this.#gesture;
     const f = g.frame;
     if (f === undefined) return;
+    const spec = this.#sheetSpec();
+    const sheet = spec === undefined ? undefined : nearestSheetBox(spec, f.cy);
+    const x = sheet === undefined ? rawX : Math.min(sheet.maxX, Math.max(sheet.minX, rawX));
+    const y = sheet === undefined ? rawY : Math.min(sheet.maxY, Math.max(sheet.minY, rawY));
     const h = g.handle;
     const left = h.includes('w');
     const right = h.includes('e');
@@ -282,40 +303,65 @@ class SelectTool implements ToolHandlers {
     }
     // snap the edges that move to the lines of other shapes, when the frame is not turned
     if (f.rotation === 0 && !fromMiddle) {
-      const snapped = this.#snapper.snapResize({ minX: f.cx + L, minY: f.cy + T, maxX: f.cx + R, maxY: f.cy + B }, { left, right, top, bottom }, SNAP_PX / zoom, this.#grid());
-      L = snapped.minX - f.cx;
-      R = snapped.maxX - f.cx;
-      T = snapped.minY - f.cy;
-      B = snapped.maxY - f.cy;
+      const flipX = R < L;
+      const flipY = B < T;
+      const snapped = this.#snapper.snapResize(
+        { minX: f.cx + (flipX ? R : L), minY: f.cy + (flipY ? B : T), maxX: f.cx + (flipX ? L : R), maxY: f.cy + (flipY ? T : B) },
+        { left: flipX ? right : left, right: flipX ? left : right, top: flipY ? bottom : top, bottom: flipY ? top : bottom },
+        SNAP_PX / zoom,
+        this.#grid(),
+      );
+      L = (flipX ? snapped.maxX : snapped.minX) - f.cx;
+      R = (flipX ? snapped.minX : snapped.maxX) - f.cx;
+      T = (flipY ? snapped.maxY : snapped.minY) - f.cy;
+      B = (flipY ? snapped.minY : snapped.maxY) - f.cy;
     }
     // Shift keeps the shape's proportions: the side that moved less follows the one that moved more
     if ((g.mods & MOD_SHIFT) !== 0 && f.w > 0 && f.h > 0) {
       const sx = (R - L) / f.w;
       const sy = (B - T) / f.h;
+      const signX = sx < 0 ? -1 : 1;
+      const signY = sy < 0 ? -1 : 1;
       const s = left || right ? (top || bottom ? Math.max(Math.abs(sx), Math.abs(sy)) : Math.abs(sx)) : Math.abs(sy);
       const nw = f.w * s;
       const nh = f.h * s;
-      if (left && !fromMiddle) L = R - nw;
-      else if (right && !fromMiddle) R = L + nw;
+      if (left && !fromMiddle) L = R - signX * nw;
+      else if (right && !fromMiddle) R = L + signX * nw;
       else if (fromMiddle) {
         L = -nw / 2;
         R = nw / 2;
       }
-      if (top && !fromMiddle) T = B - nh;
-      else if (bottom && !fromMiddle) B = T + nh;
+      if (top && !fromMiddle) T = B - signY * nh;
+      else if (bottom && !fromMiddle) B = T + signY * nh;
       else if (fromMiddle) {
         T = -nh / 2;
         B = nh / 2;
       }
     }
-    // a side cannot cross the other one: the shape stays at least a unit across
+    // dragging a handle past the opposite side flips the box smoothly across the stationary edge
+    if (R < L) {
+      const tmp = L;
+      L = R;
+      R = tmp;
+    }
     if (R - L < 1) {
       if (left) L = R - 1;
       else R = L + 1;
     }
+    if (B < T) {
+      const tmp = T;
+      T = B;
+      B = tmp;
+    }
     if (B - T < 1) {
       if (top) T = B - 1;
       else B = T + 1;
+    }
+    if (sheet !== undefined && f.rotation === 0) {
+      L = Math.max(sheet.minX - f.cx, L);
+      R = Math.min(sheet.maxX - f.cx, Math.max(L + 1, R));
+      T = Math.max(sheet.minY - f.cy, T);
+      B = Math.min(sheet.maxY - f.cy, Math.max(T + 1, B));
     }
     this.#ctx.overlay.guides = this.#snapper.guides;
     const patches = new Map<string, ShapePatch>();
@@ -352,7 +398,7 @@ class SelectTool implements ToolHandlers {
   }
 
   /** A handle of the kind moves to the pointer. An arrow's end looks for a shape to stick to. */
-  #handle(x: number, y: number, zoom: number): void {
+  #handle(rawX: number, rawY: number, zoom: number): void {
     const { core } = this.#ctx;
     const g = this.#gesture;
     const original = g.selected[0];
@@ -360,6 +406,10 @@ class SelectTool implements ToolHandlers {
     const def = core.store.kinds.get(original.kind);
     const geometry = shapeGeometry(original, core.store.kinds);
     if (def?.moveHandle === undefined || geometry === undefined) return;
+    const spec = this.#sheetSpec();
+    const sheet = spec === undefined ? undefined : nearestSheetBox(spec, geometry.pageCy);
+    const x = sheet === undefined ? rawX : Math.min(sheet.maxX, Math.max(sheet.minX, rawX));
+    const y = sheet === undefined ? rawY : Math.min(sheet.maxY, Math.max(sheet.minY, rawY));
     const id = g.handle.slice(2);
     const isEnd = original.kind === 'arrow' && (id === 'start' || id === 'end');
     if (isEnd && this.#edits().writes === 0) {

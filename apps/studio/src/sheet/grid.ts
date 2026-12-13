@@ -6,7 +6,7 @@
  * Only the visible cells and a margin of two exist in the DOM (ui 9).
  */
 import {
-  applyFill, applyPaste, applyPasteCells, cellMarks, cellName, columnLetters, copyText, isCellName, literalOf, parseCellName, reasonPhrase, rectOf,
+  applyFill, applyImport, applyPaste, applyPasteCells, cellMarks, cellName, columnLetters, copyText, isCellName, literalOf, parseCellName, reasonPhrase, rectOf,
   rectText, setSheetLocks, sheetLocksOn, sheetSize, undefinedCode, valueText,
 } from '@incantly/kernel';
 import type { CellAddress, CellClip, CellRect, ErrorObject, Notice, ObjectView } from '@incantly/kernel';
@@ -30,6 +30,8 @@ export interface SheetPanel {
   /** Copy, cut and paste of the selection (the keyboard shortcuts call these). */
   copy(cut?: boolean): string;
   paste(text: string): void;
+  /** Imports delimited `.csv`, `.tsv`, `.txt` or `.dat` text starting at the active cell. */
+  importCsv(text: string, fileName?: string): boolean;
   /** Fills from the selection into a larger block, as the fill handle does. */
   fillTo(target: CellRect): void;
 }
@@ -146,12 +148,28 @@ export function mountSheet(opts: SheetOptions): SheetPanel {
   const head = el('header', 'lab-head');
   const title = el('h2', '', 'Sheet');
   const sizeText = el('span', 'sheet-size');
+  const csvInput = el('input');
+  csvInput.type = 'file';
+  csvInput.accept = '.csv,.tsv,.txt,.dat,text/csv,text/plain';
+  csvInput.hidden = true;
+  csvInput.setAttribute('aria-label', 'Import CSV file');
+  csvInput.addEventListener('change', () => {
+    const file = csvInput.files?.[0];
+    csvInput.value = '';
+    if (!file) return;
+    void file.text().then((text) => {
+      importCsv(text, file.name);
+    });
+  });
+  const importBtn = button('Import CSV', 'Import a .csv, .tsv, .txt or .dat file at the active cell', () => {
+    csvInput.click();
+  });
   const cog = button('⚙', 'Sheet settings', () => {
     menu.hidden = !menu.hidden;
   }, 'icon-btn');
   const closeBtn = button('×', 'Close', () => close(), 'icon-btn');
   closeBtn.setAttribute('aria-label', 'Close the sheet');
-  head.append(title, sizeText, cog, closeBtn);
+  head.append(title, sizeText, importBtn, csvInput, cog, closeBtn);
 
   const menu = el('div', 'sheet-menu');
   menu.hidden = true;
@@ -591,6 +609,40 @@ export function mountSheet(opts: SheetOptions): SheetPanel {
     render();
   };
 
+  const importCsv = (text: string, fileName?: string): boolean => {
+    const rawRows = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const cur = sheetSize(fig());
+    const neededRows = Math.min(1000, Math.max(cur?.rows ?? DEFAULT_SIZE.rows, focus.row + rawRows.length + 5));
+    const neededCols = Math.min(100, Math.max(cur?.cols ?? DEFAULT_SIZE.cols, focus.col + 6));
+    if (!cur || neededRows > cur.rows || neededCols > cur.cols) {
+      const resizeErr = session.submit(`@sheet ${neededCols} ${neededRows}`);
+      if (!resizeErr.ok) {
+        say(resizeErr.error.message);
+        showToast(resizeErr.error.message, []);
+        return false;
+      }
+    }
+    const r = applyImport(fig(), text, { at: focus, header: 'auto', separator: 'auto', decimal: 'auto', replace: true, origin: 'learner' });
+    if (!r.ok) {
+      say(r.error.message);
+      showToast(r.error.message, []);
+      return false;
+    }
+    const n = r.plan.cells.length;
+    const m = /^([A-Z]+\d+):([A-Z]+\d+)$/.exec(r.plan.range);
+    if (m) {
+      anchor = parseCellName(m[1] as string) as CellAddress;
+      focus = parseCellName(m[2] as string) as CellAddress;
+    }
+    const from = fileName ? ` from ${fileName}` : '';
+    const msg = `Imported ${n === 1 ? '1 cell' : `${n} cells`}${from} (${r.plan.range})`;
+    say(msg);
+    showToast(msg, r.plan.warnings);
+    readCells();
+    render();
+    return true;
+  };
+
   const clearSelection = (): void => {
     const r = rect();
     const any = [...cells.keys()].some((n) => {
@@ -886,6 +938,7 @@ export function mountSheet(opts: SheetOptions): SheetPanel {
     },
     copy,
     paste,
+    importCsv,
     fillTo,
   };
 }
