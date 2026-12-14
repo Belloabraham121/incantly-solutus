@@ -11,8 +11,10 @@ import { canvasMeasure, drawMath } from './mathdraw';
 import { isParticlesValue, makeParticleBatch } from '@incantly/kernel';
 import { forceScale, isPhysicsItem, paintForceKey, paintPhysicsItem, paintSolidEdge } from './physics';
 import type { FunctionValue, ParticleBatchPlain, ParticlesValue } from '@incantly/kernel';
-import { gridStep, tickText } from './viewport';
+import { gridStep } from './viewport';
 import type { Viewport } from './viewport';
+import { formatAxisTick, piGridStep } from './axis-format';
+import type { AxisSpec } from './axis-format';
 
 /** One object to draw. */
 export interface SceneItem {
@@ -91,6 +93,8 @@ export interface FrameStyle {
   readonly grid: 'none' | 'major' | 'minor';
   readonly highContrast: boolean;
   readonly background: string | null;
+  readonly xAxis?: AxisSpec;
+  readonly yAxis?: AxisSpec;
 }
 
 /** The style of a paint that is given none: axes, a minor grid and a white page. Frozen, so no importer can change it. */
@@ -103,8 +107,10 @@ export function paintGrid(ctx: Ctx, vp: Viewport, frameStyle: FrameStyle = DEFAU
     ctx.fillRect(0, 0, w, h);
   }
   if (frameStyle.grid === 'none' && !frameStyle.axes) return;
-  const gx = gridStep(vp.ppu);
-  const gy = gridStep(vp.ppuY);
+  const xFmt = frameStyle.xAxis?.format;
+  const yFmt = frameStyle.yAxis?.format;
+  const gx = xFmt?.kind === 'pi' ? piGridStep(vp.ppu) : gridStep(vp.ppu);
+  const gy = yFmt?.kind === 'pi' ? piGridStep(vp.ppuY) : gridStep(vp.ppuY);
   const major = gx.major;
   const majorY = gy.major;
   const b = vp.box();
@@ -152,26 +158,61 @@ export function paintGrid(ctx: Ctx, vp: Viewport, frameStyle: FrameStyle = DEFAU
   ctx.textBaseline = 'alphabetic';
   for (let x = Math.ceil(b.x0 / major) * major; x <= b.x1; x += major) {
     if (Math.abs(x) < major * 1e-9) continue;
-    const t = tickText(x, major);
+    const t = formatAxisTick(x, major, xFmt);
     ctx.strokeText(t, vp.px(x), labelY);
     ctx.fillText(t, vp.px(x), labelY);
   }
-  const leftPinned = ax < 30;
+  const yTicks: Array<{ y: number; t: string }> = [];
+  let maxYWidth = 24;
+  for (let y = Math.ceil(b.y0 / majorY) * majorY; y <= b.y1; y += majorY) {
+    if (Math.abs(y) < majorY * 1e-9) continue;
+    const t = formatAxisTick(y, majorY, yFmt);
+    yTicks.push({ y, t });
+    const measured = typeof ctx.measureText === 'function' ? ctx.measureText(t).width : t.length * 7;
+    if (measured > maxYWidth) maxYWidth = measured;
+  }
+  const leftPinned = ax < maxYWidth + 10;
   const rightPinned = ax > w - 10;
   ctx.textAlign = leftPinned ? 'left' : 'right';
   ctx.textBaseline = 'middle';
   const labelX = leftPinned ? 6 : rightPinned ? w - 6 : ax - 6;
-  for (let y = Math.ceil(b.y0 / majorY) * majorY; y <= b.y1; y += majorY) {
-    if (Math.abs(y) < majorY * 1e-9) continue;
-    const t = tickText(y, majorY);
+  for (const { y, t } of yTicks) {
     ctx.strokeText(t, labelX, vp.py(y));
     ctx.fillText(t, labelX, vp.py(y));
   }
   if (ax >= 0 && ax <= w && ay >= 0 && ay <= h) {
-    ctx.textAlign = 'right';
+    const originText =
+      yFmt && (yFmt.kind === 'currency' || yFmt.kind === 'percent')
+        ? formatAxisTick(0, majorY, yFmt)
+        : '0';
+    ctx.textAlign = leftPinned ? 'left' : 'right';
     ctx.textBaseline = 'top';
-    ctx.strokeText('0', ax - 5, ay + 4);
-    ctx.fillText('0', ax - 5, ay + 4);
+    const originX = leftPinned ? Math.max(6, ax + 5) : ax - 5;
+    ctx.strokeText(originText, originX, ay + 4);
+    ctx.fillText(originText, originX, ay + 4);
+  }
+  // optional axis titles (`@xaxis ... "Year"`, `@yaxis ... "Monthly Payment"`)
+  const xTitle = frameStyle.xAxis?.label;
+  const yTitle = frameStyle.yAxis?.label;
+  if (xTitle || yTitle) {
+    ctx.font = `600 ${SMALL}`;
+    ctx.fillStyle = frameStyle.highContrast ? '#000000' : '#334155';
+    if (xTitle) {
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      const tx = w - 10;
+      const ty = Math.min(h - 6, Math.max(20, ay - 6));
+      ctx.strokeText(xTitle, tx, ty);
+      ctx.fillText(xTitle, tx, ty);
+    }
+    if (yTitle) {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      const tx = Math.min(w - 10, Math.max(10, ax + 8));
+      const ty = 8;
+      ctx.strokeText(yTitle, tx, ty);
+      ctx.fillText(yTitle, tx, ty);
+    }
   }
 }
 

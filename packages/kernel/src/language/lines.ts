@@ -1022,6 +1022,41 @@ function checkDirective(c: Checker, node: Extract<LineNode, { k: 'directive' }>)
       if (words.length < 1) return bad('on, off, or an option');
       if ((node.name === 'axes' || node.name === 'snap') && !['on', 'off'].includes(words[0]?.text ?? '')) return bad('on or off');
       break;
+    case 'xaxis':
+    case 'yaxis': {
+      const kind = words[0]?.text ?? '';
+      const simpleKinds = ['number', 'compact', 'percent', 'pi', 'scientific'];
+      if (simpleKinds.includes(kind)) {
+        if (words.length > 2 || (words.length === 2 && words[1]?.str === undefined)) {
+          return bad(`@${node.name} ${kind} with an optional quoted label`);
+        }
+        break;
+      }
+      if (kind === 'currency') {
+        const code = words[1]?.str ?? words[1]?.text ?? '';
+        if (words.length < 2 || words.length > 3 || !code || (words.length === 3 && words[2]?.str === undefined)) {
+          return bad(`a currency code or symbol (e.g. USD, GBP, NGN, EUR) and optional quoted label`);
+        }
+        break;
+      }
+      if (kind === 'unit') {
+        const unit = words[1]?.str ?? words[1]?.text ?? '';
+        if (words.length < 2 || words.length > 3 || !unit || (words.length === 3 && words[2]?.str === undefined)) {
+          return bad(`a unit suffix (e.g. "yr", "m/s") and optional quoted label`);
+        }
+        break;
+      }
+      if (kind === 'label') {
+        if (words.length !== 2 || words[1]?.str === undefined) {
+          return bad(`a quoted label (e.g. @${node.name} label "Year")`);
+        }
+        break;
+      }
+      return badValues(
+        'number, currency, percent, compact, pi, scientific, unit, or label',
+        [`@${node.name} currency USD`, `@${node.name} percent`, `@${node.name} compact`, `@${node.name} unit "yr"`, `@${node.name} label "Year"`],
+      );
+    }
     case 'beat':
       if (words.length < 1) return bad('an id and an optional "title"');
       break;

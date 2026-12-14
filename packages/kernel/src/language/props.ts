@@ -94,6 +94,8 @@ export const DIRECTIVES: Record<string, readonly string[]> = {
   incantly: ['@incantly version'],
   background: ['@background color'],
   fig: ['@fig n'],
+  xaxis: ['@xaxis number "Year"', '@xaxis currency USD "Amount"', '@xaxis percent', '@xaxis compact', '@xaxis pi', '@xaxis scientific', '@xaxis unit "s" "Time"', '@xaxis label "Year"'],
+  yaxis: ['@yaxis currency USD "Payment"', '@yaxis currency NGN', '@yaxis percent', '@yaxis compact', '@yaxis pi', '@yaxis scientific', '@yaxis unit "m/s" "Velocity"', '@yaxis label "Value"'],
 };
 
 /** An area appends or replaces the usage forms of a directive it owns. */

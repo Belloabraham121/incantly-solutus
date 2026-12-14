@@ -9,6 +9,7 @@ import type { ApiError } from './errors';
 import { apiError } from './errors';
 import { paintScene, sceneBounds } from './screen/paint';
 import type { FrameStyle } from './screen/paint';
+import { parseAxisDirective } from './screen/axis-format';
 import type { SceneItem } from './screen/paint';
 import { sceneOf } from './screen/scene';
 import type { SceneOptions } from './screen/scene';
@@ -103,7 +104,16 @@ function viewportOf(box: Box, w: number, h: number): Viewport {
 /** The frame style a figure's own axes and grid settings make: a card live on the screen and its picture draw the same. */
 export function frameStyleOf(app: App, background?: string | null): FrameStyle {
   const s = app.settings;
-  return { axes: s.axes.x || s.axes.y, grid: s.grid, highContrast: false, background: background === undefined ? '#ffffff' : background };
+  const xAxis = parseAxisDirective(app.figure.directive('xaxis'));
+  const yAxis = parseAxisDirective(app.figure.directive('yaxis'));
+  return {
+    axes: s.axes.x || s.axes.y,
+    grid: s.grid,
+    highContrast: false,
+    background: background === undefined ? '#ffffff' : background,
+    ...(xAxis ? { xAxis } : {}),
+    ...(yAxis ? { yAxis } : {}),
+  };
 }
 
 /** Paints with the figure's own axes and grid settings. */

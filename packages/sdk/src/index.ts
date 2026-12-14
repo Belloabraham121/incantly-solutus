@@ -23,3 +23,5 @@ export type { CanvasFactory, ExportEnv, ExportOptions, ExportRegion, ExportResul
 export { SvgContext } from './svg-context';
 export { SCREEN_MEMBERS, createApp, hasClock } from './mount';
 export type { AppOptions, MountedApp, UiOptions } from './mount';
+export { currencySymbolFor, formatAxisTick, parseAxisDirective } from './screen/axis-format';
+export type { AxisNumberFormat, AxisSpec } from './screen/axis-format';
