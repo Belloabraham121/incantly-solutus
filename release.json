@@ -1,0 +1,19 @@
+{
+  "version": "0.1.0",
+  "scope": "@incantly",
+  "registry": "https://npm.pkg.github.com",
+  "repository": "git+https://github.com/Incantly/incantly-solutus.git",
+  "packages": [
+    "kernel",
+    "modes",
+    "plot",
+    "symbolic",
+    "view",
+    "ui",
+    "audio",
+    "sdk",
+    "board",
+    "tiptap",
+    "teacher"
+  ]
+}
