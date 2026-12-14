@@ -1,0 +1,20 @@
+# GitHub UI release-note categories (complementing CHANGELOG.md validated by tools/release-notes.mjs)
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: "Features"
+      labels:
+        - enhancement
+        - feature
+    - title: "Bug Fixes"
+      labels:
+        - bug
+        - fix
+    - title: "Performance"
+      labels:
+        - performance
+    - title: "Maintenance & Tooling"
+      labels:
+        - "*"
