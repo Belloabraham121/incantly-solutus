@@ -1,0 +1,114 @@
+name: Release SDK (GitHub Packages)
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, verify tarballs, and extract release notes without publishing'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: release-sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    name: Verify tests, release notes, and SDK tarballs
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Resolve and verify release version and CHANGELOG notes
+        id: meta
+        run: |
+          MANIFEST_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('release.json', 'utf8')).version")"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            TAG_VERSION="${TAG_NAME#v}"
+            if [[ "${TAG_VERSION}" != "${MANIFEST_VERSION}" ]]; then
+              echo "::error::Tag ${TAG_NAME} does not match release.json version (${MANIFEST_VERSION}). Update release.json and CHANGELOG.md first."
+              exit 1
+            fi
+            VERSION="${TAG_VERSION}"
+          else
+            VERSION="${MANIFEST_VERSION}"
+            TAG_NAME="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
+          node tools/release-notes.mjs extract "${VERSION}" --out dist/RELEASE_NOTES.md
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Compile staged @incantly/* packages and verify consumer tarballs
+        run: |
+          node tools/build-packages.mjs --version "${{ steps.meta.outputs.version }}"
+          npm run check:pack
+          node tools/publish-packages.mjs --dry-run
+      - name: Upload verified SDK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: incantly-sdk-${{ steps.meta.outputs.version }}
+          path: |
+            dist/packages/
+            dist/tarballs/
+            dist/RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-github-packages:
+    name: Publish @incantly/* to Incantly GitHub Packages & GitHub Release
+    needs: verify-and-build
+    if: >-
+      github.repository == 'Incantly/incantly-solutus' &&
+      (github.event_name == 'push' || inputs.dry_run != true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@incantly'
+      - name: Download verified SDK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: incantly-sdk-${{ needs.verify-and-build.outputs.version }}
+          path: dist
+      - name: Publish @incantly/* packages to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run release:publish
+      - name: Create or update detailed GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.verify-and-build.outputs.tag }}"
+          TITLE="Incantly SDK ${TAG}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/RELEASE_NOTES.md
+            gh release upload "${TAG}" dist/tarballs/*.tgz --clobber
+          else
+            gh release create "${TAG}" dist/tarballs/*.tgz \
+              --verify-tag \
+              --title "${TITLE}" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi
