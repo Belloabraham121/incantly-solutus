@@ -128,6 +128,7 @@ export interface ClockControl {
   seek(t: number): void;
   setSpeed(multiplier: number): ApiError | undefined;
   setRange(from: number, to: number): LineResult;
+  setLoop(loop: boolean | { readonly from: number; readonly to: number } | null): ApiError | undefined;
 }
 
 /** What drives the clock while it plays: the screen gives animation frames, tests a manual one. */
@@ -887,6 +888,19 @@ class AppCore implements App {
         need(typeof from === 'number' && typeof to === 'number', 'clock.setRange', 'the range needs two numbers');
         if (!Number.isFinite(from) || !Number.isFinite(to) || !(from < to)) return apiError('api', 'bad_argument', 'The range needs from < to, both finite.', { detail: { argument: 'range' } });
         return app.host(`@clock ${numberSource(from)}..${numberSource(to)}`);
+      },
+      setLoop(loop: boolean | { readonly from: number; readonly to: number } | null): ApiError | undefined {
+        if (app.gone) return destroyed();
+        if (loop === null || loop === false) {
+          playerOf(app.figure).setLoop(null);
+          return undefined;
+        }
+        const range = loop === true ? app.figure.clockRange() : loop;
+        if (!Number.isFinite(range.from) || !Number.isFinite(range.to) || !(range.from < range.to)) {
+          return apiError('api', 'bad_argument', 'Loop requires a finite @clock range with from < to.', { detail: { range } });
+        }
+        const r = playerOf(app.figure).setLoop({ from: range.from, to: range.to });
+        return 'ok' in r && r.ok === false ? apiError('api', 'bad_argument', r.message, { detail: { loop } }) : undefined;
       },
     };
   })();

@@ -44,6 +44,10 @@ export interface UiOptions {
   readonly axes?: boolean;
   /** Optional display override for grid visibility (undefined uses figure settings). */
   readonly grid?: boolean;
+  /** Automatically start playing when the script defines a `@clock` range. Users can still pause/resume. */
+  readonly autoplay?: boolean;
+  /** Loop `@clock` playback continuously (defaults to `true` when `autoplay` is enabled). */
+  readonly loop?: boolean;
 }
 
 export interface AppOptions extends Omit<HeadlessOptions, 'size'> {
@@ -437,7 +441,21 @@ export async function createApp(opts: AppOptions): Promise<MountedApp> {
 
   /* ------------------------------ the clock bar ------------------------------ */
 
-  const play = button('▶', 'Play', () => (core.clock.playing ? core.clock.pause() : core.clock.play()));
+  let userPaused = false;
+  let autoStarted = false;
+  let pausedByHide = false;
+  const play = button('▶', 'Play', () => {
+    if (core.clock.playing) {
+      userPaused = true;
+      core.clock.pause();
+    } else {
+      userPaused = false;
+      if (ui.loop === true || (ui.autoplay && ui.loop !== false)) {
+        core.clock.setLoop(true);
+      }
+      core.clock.play();
+    }
+  });
   const scrub = h('input', { type: 'range', 'aria-label': 'Time', step: 'any', min: '0', max: '10' });
   const readout = h('output', {});
   const clockBar = h('div', { class: 'inc-clock', role: 'group', 'aria-label': 'Clock' }, play, scrub, readout);
@@ -454,6 +472,13 @@ export async function createApp(opts: AppOptions): Promise<MountedApp> {
 
   const sync = (): void => {
     if (core.destroyed) return;
+    if (ui.autoplay && !userPaused && !autoStarted && hasClock(core.figure)) {
+      autoStarted = true;
+      if (ui.loop !== false) core.clock.setLoop(true);
+      if (!core.clock.playing && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+        core.clock.play();
+      }
+    }
     const name = core.figure.directive('title')?.join(' ') ?? core.save().meta.title ?? '';
     titleText.textContent = name;
     element.setAttribute('aria-label', name || 'Figure');
@@ -485,11 +510,33 @@ export async function createApp(opts: AppOptions): Promise<MountedApp> {
     graph.redraw();
   }));
   offs.push(core.on('loaded', () => {
+    userPaused = false;
+    autoStarted = false;
     const v = core.view.get();
     graph.viewport.fit({ x0: v.x0, x1: v.x1, y0: v.y0, y1: v.y1 }, 0, false);
     tools?.figureChanged();
   }));
-  offs.push(core.on('cleared', () => tools?.figureChanged()));
+  offs.push(core.on('cleared', () => {
+    userPaused = false;
+    autoStarted = false;
+    tools?.figureChanged();
+  }));
+
+  const onVisibilityChange = (): void => {
+    if (core.destroyed) return;
+    if (document.visibilityState === 'hidden') {
+      if (core.clock.playing) {
+        pausedByHide = true;
+        core.clock.pause();
+      }
+    } else if (pausedByHide && !userPaused) {
+      pausedByHide = false;
+      core.clock.play();
+    }
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
 
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     const w = graph.element.clientWidth;
@@ -631,6 +678,9 @@ export async function createApp(opts: AppOptions): Promise<MountedApp> {
     },
     destroy: (): void => {
       if (core.destroyed) return;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       for (const off of offs) off();
       ro?.disconnect();
       graph.dispose();
