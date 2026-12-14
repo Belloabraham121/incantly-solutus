@@ -213,6 +213,8 @@ export interface App {
   readonly figure: Figure;
 
   run(lines: string | readonly string[], options?: RunOptions): readonly LineResult[];
+  /** Fast in-place update for a free Number or Point (skips parsing; re-evaluates dirty dependents). */
+  setValue(name: string, value: number | { readonly x: number; readonly y: number; readonly z?: number }, why?: 'slider' | 'drag' | 'api'): LineResult;
   runBatch(lines: readonly string[]): SdkBatchResult;
 
   list(filter?: ObjectFilter): readonly ObjectSummary[] & { readonly truncated?: boolean };
@@ -417,6 +419,32 @@ class AppCore implements App {
   }
 
   private dragging: string | undefined;
+
+  setValue(name: string, value: number | { readonly x: number; readonly y: number; readonly z?: number }, why: 'slider' | 'drag' | 'api' = 'slider'): LineResult {
+    need(typeof name === 'string', 'setValue', 'it needs an object name');
+    if (this.gone) return destroyed();
+    if (this.readOnly) return apiError('api', 'read_only', 'This figure is read-only.', { hint: 'Turn off readOnly, or work on a copy.' });
+    const o = this.figure.get(name);
+    if (!o) return unknownName(name, [...this.figure.objects()].map((v) => v.name));
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return apiError('api', 'bad_argument', 'The value must be a finite number.', { detail: { argument: 'value' } });
+    } else if (typeof value === 'object' && value !== null && typeof value.x === 'number' && typeof value.y === 'number') {
+      if (!Number.isFinite(value.x) || !Number.isFinite(value.y) || (value.z !== undefined && !Number.isFinite(value.z))) {
+        return apiError('api', 'bad_argument', 'The point needs finite coordinates.', { detail: { argument: 'value' } });
+      }
+    } else {
+      return apiError('api', 'bad_argument', 'setValue expects a finite number or point.', { detail: { argument: 'value' } });
+    }
+    return this.as('api', (): LineResult => {
+      const f = this.figure;
+      const r = f.setFree(name, value, why);
+      if (!r.ok) return r;
+      const delta = f.flush();
+      const v = f.get(name);
+      const changed = [name, ...[...delta.valueIds].map((id) => f.get(id)?.name).filter((n): n is string => Boolean(n && n !== name))];
+      return { ok: true, line: 1, name, type: o.type, ...(v ? { summary: this.summaryOf(v).summary } : {}), created: [], changed, undefined: [] };
+    });
+  }
 
   draggable(name: string): boolean {
     if (this.gone || this.readOnly) return false;

@@ -40,6 +40,10 @@ export interface UiOptions {
   readonly fileFeatures: boolean;
   readonly borderColor: string | 'none';
   readonly background: string;
+  /** Optional display override for axes visibility (undefined uses figure settings). */
+  readonly axes?: boolean;
+  /** Optional display override for grid visibility (undefined uses figure settings). */
+  readonly grid?: boolean;
 }
 
 export interface AppOptions extends Omit<HeadlessOptions, 'size'> {
@@ -292,8 +296,16 @@ export async function createApp(opts: AppOptions): Promise<MountedApp> {
     },
     zoomButtons: ui.zoomButtons,
     panAndZoom: ui.panAndZoom,
-    // this app's own axes and grid (its mode and its `@axes`/`@grid` lines), the same as its picture's
-    style: () => frameStyleOf(core),
+    // this app's own axes and grid (its mode and its `@axes`/`@grid` lines), with optional UI embed overrides
+    style: () => {
+      const base = frameStyleOf(core);
+      const grid = ui.grid === false ? 'none' : ui.grid === true ? (base.grid === 'none' ? 'major' : base.grid) : base.grid;
+      return {
+        ...base,
+        ...(ui.axes !== undefined ? { axes: ui.axes } : {}),
+        grid,
+      };
+    },
     drag: (name, x, y, done) => {
       if (!ui.dragPoints) return;
       const r = core.dragPoint(name, x, y, done);
