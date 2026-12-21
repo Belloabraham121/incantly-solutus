@@ -1110,8 +1110,8 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     const rec = page === null ? undefined : core.pages.get(page);
     const currentLayout: PageLayout = rec?.layout ?? 'infinite';
     const current = rec?.background ?? 'none';
-    const kids: (Node | string)[] = [h('span', {}, strings.t('page.layout'))];
-    for (const layout of PAGE_LAYOUTS) {
+    const kids: (Node | string)[] = shell.ui.layouts ? [h('span', {}, strings.t('page.layout'))] : [];
+    for (const layout of shell.ui.layouts ? PAGE_LAYOUTS : []) {
       const b = h('button', { type: 'button', 'data-layout': layout, 'aria-pressed': String(layout === currentLayout) }, strings.t(`layout.${layout}`));
       b.addEventListener('click', () => {
         api.setLayout(layout);
@@ -1616,7 +1616,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
         },
         { enabled: () => core.pages.list().length > 1 },
       ),
-      ...PAGE_LAYOUTS.map((layout) =>
+      ...(shell.ui.layouts ? PAGE_LAYOUTS : []).map((layout) =>
         item(`layout.${layout}`, `${strings.t('page.layout')}: ${strings.t(`layout.${layout}`)}`, () => void api.setLayout(layout), {
           icon: 'page',
           enabled: (t) => (core.pages.get(t.page ?? '')?.layout ?? 'infinite') !== layout,

@@ -251,7 +251,7 @@ const board = createBoard({
   menus: { context: (items, target) => [...items, myItem] },     // add, remove or reorder items
   strings: { 'tool.pen': 'Stylo' },                             // every label, tooltip and spoken name
   theme: { /* CSS variables: colours, radius, font, toolbar size */ },
-  ui: { pages: true, zoom: true, minimap: false, styleBar: true },
+  ui: { pages: true, zoom: true, minimap: false, styleBar: true, layouts: true },   // layouts: false hides the page-size choice (whiteboard)
   pen: { touchDraws: 'auto' },       // 'auto' | 'never' | 'always'
   agent: { transport },              // section 11; no agent without it
   limits: { shapesPerPage: 10_000 },

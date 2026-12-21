@@ -45,6 +45,11 @@ export interface UiParts {
   readonly mainMenu: boolean;
   /** Show each tool's name beside its icon (a vertical toolbar has room for it). Default false. */
   readonly labels: boolean;
+  /**
+   * The page-size choice (Whiteboard / A4 / Letter) in the style bar and the page menu. Default true. A board
+   * that is always one endless page (a whiteboard) turns it off; the paper choice stays.
+   */
+  readonly layouts: boolean;
 }
 
 export interface ShellOptions {
@@ -79,7 +84,7 @@ export interface Shell {
 }
 
 const POSITIONS: readonly ToolbarPosition[] = ['top', 'bottom', 'left', 'right', 'none'];
-const DEFAULT_UI: UiParts = { pages: true, zoom: true, styleBar: true, selectionBar: true, history: true, mainMenu: true, labels: false };
+const DEFAULT_UI: UiParts = { pages: true, zoom: true, styleBar: true, selectionBar: true, history: true, mainMenu: true, labels: false, layouts: true };
 
 /** The groups the toolbar has when the host gives none, in `ui.md` order, from the tools in the list. */
 export function defaultGroups(tools: ToolList): readonly (readonly string[])[] {
