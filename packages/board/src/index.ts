@@ -8,6 +8,8 @@ export { LOOP_MACHINE, PAGEBAR_MACHINE, mountBoardView } from './web/board-view'
 export type { BoardView, BoardViewOptions } from './web/board-view';
 export { IMAGE_MACHINE } from './web/images';
 export { createBoard } from './web/create-board';
+export { pagePicture } from './web/picture';
+export type { PictureOptions } from './web/picture';
 export { createAgentKit, pictureOf } from './web/agent';
 export type { AgentKit, AgentOption, AgentPicker, KitEnv } from './web/agent';
 export { httpAgentTransport, parseAgentEvent } from './web/agent-http';

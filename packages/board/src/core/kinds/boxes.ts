@@ -1,13 +1,13 @@
 /**
  * The shapes that fill a box: `rect`, `ellipse`, `triangle`, `diamond`, `star` (design 7.1). They share their props
- * (`w`, `h`, `fill`, `stroke`, `dash`, `size`, `label`, `font`) and differ in their outline, so one factory makes the
+ * (`w`, `h`, `fill`, `fillStyle`, `stroke`, `dash`, `size`, `label`, `font`) and differ in their outline, so one factory makes the
  * five `KindDef`s. `label` is the text inside, laid out with the maths layout of the view package.
  */
 import { ok } from '../errors';
 import type { BoardResult } from '../errors';
 import { ellipsePoly, inPolygon, distToPath, TAU } from '../math2d';
-import { DASHES, FONT_FAMILIES, cssOrNull, dashFor, ellipsePath, pathPart, polygonPath } from '../paint';
-import type { Dash, FontFamily, Part, PathData } from '../paint';
+import { DASHES, FILL_STYLES, FONT_FAMILIES, cssOrNull, dashFor, ellipsePath, hatchPath, pathPart, polygonPath } from '../paint';
+import type { Dash, FillStyle, FontFamily, Part, PathData } from '../paint';
 import { TEXT_ALIGNS, layoutText, textParts } from '../text';
 import type { TextAlign } from '../text';
 import type { ShapeRecord } from '../types';
@@ -21,6 +21,8 @@ export interface BoxProps {
   readonly h: number;
   /** A colour or `none`. */
   readonly fill: string;
+  /** `solid` fills with `fill`; `hatch` and `crosshatch` draw lines in the outline's colour over it. */
+  readonly fillStyle: FillStyle;
   /** The outline's colour; the label has it too. */
   readonly stroke: string;
   readonly dash: Dash;
@@ -38,7 +40,7 @@ export interface BoxProps {
 export type LabelAnchor = 'start' | 'middle' | 'end';
 export const LABEL_ANCHORS: readonly LabelAnchor[] = ['start', 'middle', 'end'];
 
-export const BOX_DEFAULTS: BoxProps = Object.freeze({ w: 120, h: 80, fill: 'none', stroke: '#1f2430', dash: 'solid', size: 3, label: '', labelAlign: 'center', labelV: 'middle', font: 'sans' });
+export const BOX_DEFAULTS: BoxProps = Object.freeze({ w: 120, h: 80, fill: 'none', fillStyle: 'solid', stroke: '#1f2430', dash: 'solid', size: 3, label: '', labelAlign: 'center', labelV: 'middle', font: 'sans' });
 
 /** The size a shape of the kind has when it is made by a click (design 7.2); the kinds not listed use `BOX_DEFAULTS`. */
 const BOX_SIZES: Readonly<Record<string, { readonly w: number; readonly h: number }>> = {
@@ -99,6 +101,7 @@ function styled(props: BoxProps, style: Parameters<NonNullable<KindDef<BoxProps>
   return {
     ...(style.color !== undefined ? { stroke: style.color } : {}),
     ...(style.fill !== undefined ? { fill: style.fill } : {}),
+    ...(style.fillStyle !== undefined ? { fillStyle: style.fillStyle } : {}),
     ...(style.dash !== undefined ? { dash: style.dash } : {}),
     ...(style.size !== undefined ? { size: Math.min(SIZE_MAX, Math.max(0.5, style.size)) } : {}),
     ...(style.font !== undefined ? { font: style.font } : {}),
@@ -114,6 +117,7 @@ export function checkBox(props: unknown, what: string): BoardResult<BoxProps> {
   const w = readNumber(p, 'w', own.w, DIM_MIN, DIM_MAX);
   const h = readNumber(p, 'h', own.h, DIM_MIN, DIM_MAX);
   const fill = readFill(p, 'fill', BOX_DEFAULTS.fill);
+  const fillStyle = readEnum(p, 'fillStyle', BOX_DEFAULTS.fillStyle, FILL_STYLES);
   const stroke = readColor(p, 'stroke', BOX_DEFAULTS.stroke);
   const dash = readEnum(p, 'dash', BOX_DEFAULTS.dash, DASHES);
   const size = readNumber(p, 'size', BOX_DEFAULTS.size, 0.5, SIZE_MAX);
@@ -121,9 +125,9 @@ export function checkBox(props: unknown, what: string): BoardResult<BoxProps> {
   const labelAlign = readEnum(p, 'labelAlign', BOX_DEFAULTS.labelAlign, TEXT_ALIGNS);
   const labelV = readEnum(p, 'labelV', BOX_DEFAULTS.labelV, LABEL_ANCHORS);
   const font = readEnum(p, 'font', BOX_DEFAULTS.font, FONT_FAMILIES);
-  const error = firstError(w, h, fill, stroke, dash, size, label, labelAlign, labelV, font);
+  const error = firstError(w, h, fill, fillStyle, stroke, dash, size, label, labelAlign, labelV, font);
   if (error !== undefined) return error;
-  return ok({ w, h, fill, stroke, dash, size, label, labelAlign, labelV, font } as BoxProps);
+  return ok({ w, h, fill, fillStyle, stroke, dash, size, label, labelAlign, labelV, font } as BoxProps);
 }
 
 /** The outline of a box shape as a path: the ellipse is made of curves, the rest of straight sides. */
@@ -140,7 +144,7 @@ function boxKind(kind: BoxKind): KindDef<BoxProps> {
     geometry(shape: ShapeRecord<string, BoxProps>): KindGeometry {
       const { w, h, fill, size, label } = shape.props;
       const poly = outline(w, h);
-      const solid = fill !== 'none' || label !== '';
+      const solid = fill !== 'none' || label !== '' || (shape.props.fillStyle ?? 'solid') !== 'solid';
       return {
         box: { minX: 0, minY: 0, maxX: w, maxY: h },
         pad: size / 2 + 1,
@@ -150,7 +154,16 @@ function boxKind(kind: BoxKind): KindDef<BoxProps> {
     },
     draw(shape: ShapeRecord<string, BoxProps>, lod: DrawLod): readonly Part[] {
       const { w, h, fill, stroke, dash, size, label, font } = shape.props;
-      const parts: Part[] = [pathPart(outlinePath(kind, w, h), cssOrNull(fill), stroke, size, lod === 'full' ? dashFor(dash, size) : [])];
+      const parts: Part[] = [];
+      const pattern = shape.props.fillStyle ?? 'solid';
+      if (pattern === 'solid') parts.push(pathPart(outlinePath(kind, w, h), cssOrNull(fill), stroke, size, lod === 'full' ? dashFor(dash, size) : []));
+      else {
+        // the fill colour under the lines, the lines inside the outline, then the outline over their ends
+        const lineW = Math.max(1, size * 0.5);
+        if (fill !== 'none') parts.push(pathPart(outlinePath(kind, w, h), fill, null, 0));
+        parts.push(pathPart(hatchPath(outline(w, h), Math.max(8, size * 3), pattern === 'crosshatch'), null, stroke, lineW, [], 'butt'));
+        parts.push(pathPart(outlinePath(kind, w, h), null, stroke, size, lod === 'full' ? dashFor(dash, size) : []));
+      }
       if (lod === 'full' && label !== '') {
         const align = shape.props.labelAlign ?? 'center';
         const down = shape.props.labelV ?? 'middle';

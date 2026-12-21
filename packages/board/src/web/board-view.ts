@@ -58,6 +58,12 @@ import { selectionFor } from '../core/shapes';
 import { saveBoard } from '../core/file';
 import type { PageBackground } from '../core/types';
 import { PAGE_BACKGROUNDS } from '../core/types';
+import { STYLE_PALETTE, StyleWatch, readStyle, writeStyle } from '../core/style';
+import type { BoardStyle, StyleField, StylePalette, StyleValues } from '../core/style';
+import { watchPages } from '../core/page-watch';
+import type { PageChange } from '../core/page-watch';
+import { pagePicture } from './picture';
+import type { PictureOptions } from './picture';
 
 // ---------------------------------------------------------------------------------------------------------------
 // B18: the frame loop
@@ -195,6 +201,21 @@ export interface BoardView {
   addSheet(): BoardResult<undefined>;
   /** Goes to the next page (`1`) or the previous one (`-1`); false at the end of the list. */
   stepPage(direction: 1 | -1): boolean;
+  /** The style of `tool` (default the chosen tool): for the selection when the tool is not an ink or shape tool and shapes are selected. */
+  style(tool?: string): BoardStyle;
+  /**
+   * Sets one style field for `tool` (default the chosen tool): new strokes or shapes of that tool, and the selected shapes
+   * as one undo step. `bad_argument` (also sent to `onError`) for a wrong value or a field the tool or selection has not.
+   */
+  setStyle<F extends StyleField>(field: F, value: StyleValues[F], tool?: string): BoardResult<undefined>;
+  /** Calls `fn` at a tool switch, a selection change, a change of a selected shape and a style change; gives the stop. */
+  onStyle(fn: (style: BoardStyle) => void): () => void;
+  /** The colours, widths, fills, dashes, fonts and nibs the built-in style bar shows. */
+  readonly palette: StylePalette;
+  /** The whole page `pageId`, current or not, fitted on its paper, as a PNG data URL. */
+  picture(pageId: string, options: PictureOptions): BoardResult<string>;
+  /** Calls `fn` when the current page, the list of pages, or what is on a page changes; gives the stop. */
+  onPages(fn: (change: PageChange) => void): () => void;
   dispose(): void;
 }
 
@@ -205,8 +226,8 @@ const h = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
   return n;
 };
 
-const SWATCHES = ['#1f2430', '#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed'] as const;
-const HIGHLIGHTS = ['#ffd400', '#ff7aa8', '#5eead4', '#a3e635', '#93c5fd'] as const;
+const SWATCHES = STYLE_PALETTE.stroke;
+const HIGHLIGHTS = STYLE_PALETTE.highlight;
 const NIB_LABELS = [['pen', 'Pen nib'], ['marker', 'Marker nib'], ['pencil', 'Pencil nib']] as const;
 /** At most this many tiles with shapes are drawn in one frame; the rest follow on the next ones. */
 const TILES_PER_FRAME = 6;
@@ -252,8 +273,8 @@ function installFontMeasure(doc: Document): void {
 
 /** Size steps of the style bar: line widths, and text sizes follow from them. */
 const SIZE_STEPS = [['S', 2], ['M', 4], ['L', 8], ['XL', 14]] as const;
-const SHAPE_COLORS = ['#1f2430', '#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed'] as const;
-const FILL_COLORS = ['none', '#fecaca', '#bfdbfe', '#bbf7d0', '#fde68a', '#ddd6fe'] as const;
+const SHAPE_COLORS = STYLE_PALETTE.stroke;
+const FILL_COLORS = STYLE_PALETTE.fill;
 const FONT_LABELS: Readonly<Record<FontFamily, string>> = { sans: 'Sans', serif: 'Serif', mono: 'Mono', hand: 'Hand' };
 
 /** Mounts a board in `options.container`. Returns `render_failed` only when no drawing at all is possible. */
@@ -394,6 +415,8 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     activate: (id) => figures.activate(id),
   };
   const host = new ToolHost(ctx, tools, readOnly ? 'hand' : 'pen', shell.keys);
+  const shapeTools: ReadonlySet<string> = new Set(SHAPE_TOOLS.map((t) => t.id));
+  const styleWatch = new StyleWatch(core, host, () => readStyle(core, styles, host.tool, shapeTools));
   installFontMeasure(doc);
   core.index.refresh();
   const images = new ImageCache(core.store, () => {
@@ -746,7 +769,6 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
 
   // ---- tool strip and style strip
   const toolButtons = new Map<string, HTMLButtonElement>();
-  const shapeToolIds = new Set(SHAPE_TOOLS.map((t) => t.id));
   const hintFor = (action: string): string => {
     const k = shell.keys.keysOf(action)[0];
     return k === undefined ? '' : ` (${describeKey(k, shell.mac)})`;
@@ -1042,6 +1064,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
           b.addEventListener('click', () => {
             styles.pen = { ...styles.pen, nib };
             renderStyle();
+            styleWatch.changed();
           });
           kids.push(b);
         }
@@ -1052,12 +1075,14 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
         sw.addEventListener('click', () => {
           styles[which] = { ...styles[which], color };
           renderStyle();
+          styleWatch.changed();
         });
         kids.push(sw);
       }
       const size = h('input', { class: 'ib-size', type: 'range', min: '1', max: tool === 'pen' ? '24' : '48', step: '1', value: String(st.size), 'aria-label': 'Size' });
       size.addEventListener('input', () => {
         styles[which] = { ...styles[which], size: Number(size.value) };
+        styleWatch.changed();
       });
       kids.push(size);
     } else if (tool === 'eraser') {
@@ -1074,7 +1099,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
         styles.eraser.radius = Number(size.value);
       });
       kids.push(size);
-    } else if (shapeToolIds.has(tool) || (tool === 'select' && core.selection.size > 0)) {
+    } else if (shapeTools.has(tool) || (tool === 'select' && core.selection.size > 0)) {
       kids.push(...shapeStyleControls());
     } else if ((tool === 'select' || tool === 'hand') && core.selection.size === 0) {
       kids.push(...backgroundControls());
@@ -1148,6 +1173,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
       };
       if (host.tool === 'select' && core.selection.size > 0) styleShapes(core, core.selection.ids, patch);
       renderStyle();
+      styleWatch.changed();
       loop.request();
     };
     for (const color of SHAPE_COLORS) {
@@ -1749,6 +1775,23 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
       loop.request();
       return ok(undefined);
     },
+    style: (tool) => readStyle(core, styles, tool ?? host.tool, shapeTools),
+    setStyle: (field, value, tool) => {
+      if (readOnly) return boardError('bad_argument', 'This board is read only.');
+      const done = writeStyle(core, styles, tool ?? host.tool, shapeTools, field, value);
+      if (!done.ok) {
+        report(done);
+        return done;
+      }
+      renderStyle();
+      styleWatch.changed();
+      loop.request();
+      return done;
+    },
+    onStyle: (fn) => styleWatch.on(fn),
+    palette: STYLE_PALETTE,
+    picture: (pageId, opts) => pagePicture(core, doc, images.lookup, pageId, opts),
+    onPages: (fn) => watchPages(core, fn),
     stepPage: (direction) => {
       const list = core.pages.list();
       const at = list.findIndex((p) => p.id === core.pages.current);
@@ -1789,6 +1832,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
       stopLift();
       stopPages();
       stopSelection();
+      styleWatch.dispose();
       stopHistory();
       stopEditor();
       images.dispose();

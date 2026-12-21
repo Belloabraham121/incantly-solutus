@@ -5,7 +5,7 @@
  */
 import { boardError, DONE } from '../errors';
 import type { BoardResult } from '../errors';
-import type { Dash, FontFamily, Part } from '../paint';
+import type { Dash, FillStyle, FontFamily, Part } from '../paint';
 import type { Bounds, ShapeRecord } from '../types';
 import { RECORD_TYPES } from '../types';
 
@@ -35,6 +35,8 @@ export interface Handle {
 export interface StylePatch {
   readonly color?: string;
   readonly fill?: string;
+  /** How a box's inside is drawn (`solid`, `hatch`, `crosshatch`); kinds without one leave it. */
+  readonly fillStyle?: FillStyle;
   readonly dash?: Dash;
   readonly size?: number;
   readonly font?: FontFamily;
@@ -42,6 +44,8 @@ export interface StylePatch {
   readonly labelAlign?: 'start' | 'center' | 'end';
   /** Where a box's label sits down the box. */
   readonly labelV?: 'start' | 'middle' | 'end';
+  /** The whole shape's opacity, 0 to 1: `styleShapes` writes it on the record, not in the props, so a kind never sees it. */
+  readonly opacity?: number;
 }
 
 /** How a kind holds the text that is typed into it. */

@@ -35,6 +35,8 @@ export interface PenStyle {
   readonly size: number;
   readonly color: string;
   readonly opacity: number;
+  /** False draws the pen at one width, whatever the pressure and speed; default true. The highlighter has one width anyway. */
+  readonly pressure?: boolean;
 }
 
 /** The last index key on a page, so a new shape goes after it. */

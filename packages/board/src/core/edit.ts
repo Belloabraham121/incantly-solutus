@@ -30,6 +30,7 @@ export interface ShapePatch {
   readonly parent?: string | null;
   readonly index?: string;
   readonly locked?: boolean;
+  readonly opacity?: number;
 }
 
 export interface WriteOptions {
@@ -193,7 +194,7 @@ export function patchShapes(core: BoardCore, patches: ReadonlyMap<string, ShapeP
         const onlyLock = patch.locked !== undefined && Object.keys(patch).length === 1;
         if (shape.locked && !onlyLock) continue;
         const fields: Record<string, unknown> = {};
-        for (const key of ['x', 'y', 'rotation', 'parent', 'index', 'locked'] as const) if (patch[key] !== undefined) fields[key] = patch[key];
+        for (const key of ['x', 'y', 'rotation', 'parent', 'index', 'locked', 'opacity'] as const) if (patch[key] !== undefined) fields[key] = patch[key];
         if (patch.props !== undefined) fields['props'] = patch.props;
         if (Object.keys(fields).length === 0) continue;
         tx.update(id, fields);
@@ -484,7 +485,9 @@ export function styleShapes(core: BoardCore, ids: readonly string[], style: Styl
     const s = shapeOf(core.store, id);
     if (s === undefined || s.locked) continue;
     const props = core.store.kinds.get(s.kind)?.applyStyle?.(s.props, style);
-    if (props !== undefined && Object.keys(props).length > 0) patches.set(id, { props: props as Record<string, unknown> });
+    const own = props !== undefined && Object.keys(props).length > 0 ? { props: props as Record<string, unknown> } : {};
+    const opacity = style.opacity !== undefined && style.opacity !== s.opacity ? { opacity: style.opacity } : {};
+    if ('props' in own || 'opacity' in opacity) patches.set(id, { ...own, ...opacity });
   }
   return patchShapes(core, patches, options);
 }

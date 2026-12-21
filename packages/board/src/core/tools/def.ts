@@ -10,7 +10,7 @@ import type { GuideLine, OverlayItems, TrailView } from '../draw';
 import type { Bounds } from '../types';
 import type { InputSample, KeyInput } from '../input';
 import type { PenStyle } from '../ink/live';
-import type { Dash, FontFamily } from '../paint';
+import type { Dash, FillStyle, FontFamily } from '../paint';
 
 /** What the pen, the highlighter and the eraser draw with. The host or the style bar changes them. */
 export interface ToolStyles {
@@ -28,6 +28,8 @@ export interface ShapeStyle {
   color: string;
   /** A colour, or `none`. */
   fill: string;
+  /** How a box's inside is drawn; default `solid`. */
+  fillStyle?: FillStyle;
   dash: Dash;
   /** A line width in page units; text takes a size from it. */
   size: number;
@@ -36,14 +38,16 @@ export interface ShapeStyle {
   labelAlign?: 'start' | 'center' | 'end';
   /** Where a new box's label sits down the box. */
   labelV?: 'start' | 'middle' | 'end';
+  /** A new shape's opacity, 0 to 1; default 1. */
+  opacity?: number;
 }
 
 export function defaultStyles(): ToolStyles {
   return {
-    pen: { nib: 'pen', size: 3, color: '#1f2430', opacity: 1 },
+    pen: { nib: 'pen', size: 3, color: '#1f2430', opacity: 1, pressure: true },
     highlighter: { nib: 'highlighter', size: 18, color: '#ffd400', opacity: 0.4 },
     eraser: { mode: 'whole', radius: 10 },
-    shape: { color: '#1f2430', fill: 'none', dash: 'solid', size: 4, font: 'sans', labelAlign: 'center', labelV: 'middle' },
+    shape: { color: '#1f2430', fill: 'none', fillStyle: 'solid', dash: 'solid', size: 4, font: 'sans', labelAlign: 'center', labelV: 'middle', opacity: 1 },
     fixHold: true,
   };
 }
