@@ -19,6 +19,10 @@ export const FONT_FAMILIES: readonly FontFamily[] = ['sans', 'serif', 'mono', 'h
 export type Dash = 'solid' | 'dashed' | 'dotted';
 export const DASHES: readonly Dash[] = ['solid', 'dashed', 'dotted'];
 
+/** How a box's inside is drawn: the fill colour all over, or lines in the outline's colour over it (one way, or both ways). */
+export type FillStyle = 'solid' | 'hatch' | 'crosshatch';
+export const FILL_STYLES: readonly FillStyle[] = ['solid', 'hatch', 'crosshatch'];
+
 export interface PathPart {
   readonly k: 'path';
   readonly d: PathData;
@@ -118,6 +122,56 @@ export function polylinePath(points: readonly number[]): number[] {
   const d: number[] = [];
   for (let i = 0; i + 1 < points.length; i += 2) {
     d.push(i === 0 ? PATH_MOVE : PATH_LINE, points[i] as number, points[i + 1] as number);
+  }
+  return d;
+}
+
+/**
+ * Lines at 45 degrees, `gap` apart, inside the closed polygon `points` (and at 135 degrees too when `cross`): one path of
+ * separate segments. Each line meets the outline at an even number of points; the pieces between them are inside, so a
+ * polygon with dents (a star) is right too.
+ */
+export function hatchPath(points: readonly number[], gap: number, cross: boolean): number[] {
+  const d: number[] = [];
+  const n = points.length >> 1;
+  if (n < 3 || !(gap > 0)) return d;
+  const r = Math.SQRT1_2;
+  for (const [dx, dy] of cross ? [[r, r], [r, -r]] : [[r, r]]) {
+    const ux = dx as number;
+    const uy = dy as number;
+    // a line is the points whose distance along the normal (uy, -ux) is t; u is the distance along the line
+    let tMin = Infinity;
+    let tMax = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const t = (points[2 * i] as number) * uy - (points[2 * i + 1] as number) * ux;
+      tMin = Math.min(tMin, t);
+      tMax = Math.max(tMax, t);
+    }
+    const hits: number[] = [];
+    for (let t = Math.ceil(tMin / gap) * gap; t < tMax; t += gap) {
+      let m = 0;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const ax = points[2 * i] as number;
+        const ay = points[2 * i + 1] as number;
+        const bx = points[2 * j] as number;
+        const by = points[2 * j + 1] as number;
+        const ta = ax * uy - ay * ux;
+        const tb = bx * uy - by * ux;
+        // half-open, so a corner on the line is counted once
+        if ((ta <= t && tb > t) || (tb <= t && ta > t)) {
+          const k = (t - ta) / (tb - ta);
+          hits[m++] = (ax + (bx - ax) * k) * ux + (ay + (by - ay) * k) * uy;
+        }
+      }
+      hits.length = m;
+      hits.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < m; i += 2) {
+        const u0 = hits[i] as number;
+        const u1 = hits[i + 1] as number;
+        d.push(PATH_MOVE, t * uy + u0 * ux, -t * ux + u0 * uy, PATH_LINE, t * uy + u1 * ux, -t * ux + u1 * uy);
+      }
+    }
   }
   return d;
 }

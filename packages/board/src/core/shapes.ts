@@ -138,6 +138,8 @@ export interface NewShape {
   readonly index?: string;
   /** The host's own data on the shape (the agent marks what it made with `madeBy`). */
   readonly meta?: Readonly<Record<string, unknown>>;
+  /** 0 to 1; default 1. */
+  readonly opacity?: number;
 }
 
 /** Adds a shape of a kind, with the kind's defaults under `props`, on top of the page. Returns the stored record. */
@@ -160,7 +162,7 @@ export function putNewShape(tx: Tx, store: Store, spec: NewShape): BoardResult<S
     parent: spec.parent ?? null,
     index,
     locked: false,
-    opacity: 1,
+    opacity: spec.opacity ?? 1,
     props: { ...(def.defaults as object), ...spec.props },
     meta: spec.meta ?? {},
   });

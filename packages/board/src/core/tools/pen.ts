@@ -57,19 +57,25 @@ class InkTool implements ToolHandlers {
 
   #clampSample(s: InputSample, camera: Camera): InputSample {
     const box = this.#sheetBox;
-    if (box === null) return s;
-    const minS = camera.toScreen(box.minX, box.minY);
-    const maxS = camera.toScreen(box.maxX, box.maxY);
-    const cx = Math.min(maxS.x, Math.max(minS.x, s.x));
-    const cy = Math.min(maxS.y, Math.max(minS.y, s.y));
-    if (cx === s.x && cy === s.y) return s;
+    // with pressure off the pen gets full pressure at every sample, so the stroke has one width (no speed thinning either)
+    const flat = this.#which === 'pen' && this.#ctx.styles.pen.pressure === false;
+    if (box === null && !flat) return s;
+    let cx = s.x;
+    let cy = s.y;
+    if (box !== null) {
+      const minS = camera.toScreen(box.minX, box.minY);
+      const maxS = camera.toScreen(box.maxX, box.maxY);
+      cx = Math.min(maxS.x, Math.max(minS.x, s.x));
+      cy = Math.min(maxS.y, Math.max(minS.y, s.y));
+    }
+    if (cx === s.x && cy === s.y && !flat) return s;
     const c = this.#clamped;
     c.pointer = s.pointer;
     c.device = s.device;
     c.setPhase(s.phase);
     c.x = cx;
     c.y = cy;
-    c.pressure = s.pressure;
+    c.pressure = flat ? 1 : s.pressure;
     c.tiltX = s.tiltX;
     c.tiltY = s.tiltY;
     c.twist = s.twist;

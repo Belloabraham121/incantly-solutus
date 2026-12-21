@@ -84,6 +84,7 @@ export function styledDefaults(ctx: ToolContext, kind: string): Record<string, u
     color: s.color, dash: s.dash, size: s.size, font: s.font, ...(kind === 'frame' ? {} : { fill: s.fill }),
     ...(box && s.labelAlign !== undefined ? { labelAlign: s.labelAlign } : {}),
     ...(box && s.labelV !== undefined ? { labelV: s.labelV } : {}),
+    ...(box && s.fillStyle !== undefined ? { fillStyle: s.fillStyle } : {}),
   };
   return { ...(def.applyStyle?.(def.defaults, style) ?? {}) } as Record<string, unknown>;
 }
@@ -283,7 +284,7 @@ class ShapeTool implements ToolHandlers {
         tx.update(g.id, { x: l.x, y: l.y, props: l.props });
         return undefined;
       }
-      const made = putNewShape(tx, core.store, { kind: spec.kind, page, x: l.x, y: l.y, props: { ...styledDefaults(this.#ctx, spec.kind), ...l.props } });
+      const made = putNewShape(tx, core.store, { kind: spec.kind, page, x: l.x, y: l.y, props: { ...styledDefaults(this.#ctx, spec.kind), ...l.props }, ...(this.#ctx.styles.shape.opacity !== undefined ? { opacity: this.#ctx.styles.shape.opacity } : {}) });
       return made.ok ? made.value : undefined;
     });
     if (!result.ok) return;
