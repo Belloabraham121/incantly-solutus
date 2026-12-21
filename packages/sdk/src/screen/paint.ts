@@ -168,7 +168,7 @@ export function paintGrid(ctx: Ctx, vp: Viewport, frameStyle: FrameStyle = DEFAU
     if (Math.abs(y) < majorY * 1e-9) continue;
     const t = formatAxisTick(y, majorY, yFmt);
     yTicks.push({ y, t });
-    const measured = typeof ctx.measureText === 'function' ? ctx.measureText(t).width : t.length * 7;
+    const measured = typeof ctx.measureText === 'function' ? (ctx.measureText(t)?.width ?? t.length * 7) : t.length * 7;
     if (measured > maxYWidth) maxYWidth = measured;
   }
   const leftPinned = ax < maxYWidth + 10;
