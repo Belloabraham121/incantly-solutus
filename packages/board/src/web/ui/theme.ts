@@ -17,8 +17,8 @@ const COMMON: Readonly<Record<string, string>> = {
   // A4 and Letter sheets (design 10, "Sheet look"): a white desk, a soft shadow, a hairline edge, no "Page N" label
   '--ib-sheet-fill': '#ffffff',
   '--ib-sheet-backdrop': '#ffffff',
-  '--ib-sheet-shadow': '0 2px 12px rgba(0,0,0,.08)',
-  '--ib-sheet-edge': 'rgba(0,0,0,.06)',
+  '--ib-sheet-shadow': '0 2px 12px rgba(0,0,0,0.08)',
+  '--ib-sheet-edge': 'rgba(0,0,0,0.06)',
   '--ib-sheet-label': 'none',
 };
 
