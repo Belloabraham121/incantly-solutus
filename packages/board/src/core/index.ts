@@ -19,9 +19,9 @@ export type {
   ArrowHead, ArrowProps, BoxKind, BoxProps, Crop, DrawLod, FigureProps, FrameProps, GroupProps, Handle, ImageProps, KindDef, KindGeometry, LineProps, StickyProps, StylePatch, TextAccess, TextProps,
 } from './kinds/index';
 export {
-  DASHES, FONT_FAMILIES, PATH_CLOSE, PATH_CUBIC, PATH_LINE, PATH_MOVE, cssOrNull, dashFor, ellipsePath, pathPart, polygonPath, polylinePath, roundRectPath,
+  DASHES, FILL_STYLES, FONT_FAMILIES, PATH_CLOSE, PATH_CUBIC, PATH_LINE, PATH_MOVE, cssOrNull, dashFor, ellipsePath, hatchPath, pathPart, polygonPath, polylinePath, roundRectPath,
 } from './paint';
-export type { ClipBox, Dash, FontFamily, GlyphPart, ImagePart, Part, PathData, PathPart, ShapeItem } from './paint';
+export type { ClipBox, Dash, FillStyle, FontFamily, GlyphPart, ImagePart, Part, PathData, PathPart, ShapeItem } from './paint';
 export { LINE_HEIGHT, TEXT_ALIGNS, cssFontFor, layoutText, measureGeneration, setFontMeasure, textParts } from './text';
 export type { FontMeasure, FontMetrics, LaidLine, TextAlign, TextLayout } from './text';
 export { shapeGeometry } from './geometry';
@@ -122,3 +122,7 @@ export {
   starTool, stickyTool, styledDefaults, textTool, triangleTool, NO_AGENT, askTool,
 } from './tools/index';
 export type { OverlayState, ShapeStyle, ToolContext, ToolDef, ToolHandlers, ToolStyles } from './tools/index';
+export { PEN_NIBS, STYLE_FIELDS, STYLE_PALETTE, StyleWatch, readStyle, styleTargetOf, writeStyle } from './style';
+export type { BoardStyle, PenNib, StyleField, StylePalette, StyleTarget, StyleValues } from './style';
+export { watchPages } from './page-watch';
+export type { PageChange } from './page-watch';

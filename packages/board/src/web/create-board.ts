@@ -6,13 +6,20 @@
  */
 import { BoardCore, registerBuiltInKinds } from '../core/board';
 import type { BoardError, BoardResult } from '../core/errors';
-import { ok } from '../core/errors';
+import { boardError, ok } from '../core/errors';
 import { loadBoard, saveBoard } from '../core/file';
 import { KindRegistry } from '../core/kinds/def';
 import type { Limits } from '../core/types';
 import { ToolHost } from '../core/tools/host';
 import { defaultTools, createOverlayState, defaultStyles } from '../core/tools/index';
-import type { ToolContext, ToolList } from '../core/tools/index';
+import type { ToolContext, ToolList, ToolStyles } from '../core/tools/index';
+import { SHAPE_TOOLS } from '../core/tools/index';
+import { STYLE_PALETTE, StyleWatch, readStyle, writeStyle } from '../core/style';
+import type { BoardStyle, StyleField, StylePalette, StyleValues } from '../core/style';
+import { watchPages } from '../core/page-watch';
+import type { PageChange } from '../core/page-watch';
+import { pagePicture } from './picture';
+import type { PictureOptions } from './picture';
 import { createAgentKit } from './agent';
 import type { AgentKit, AgentOption } from './agent';
 import { mountBoardView } from './board-view';
@@ -52,6 +59,18 @@ export interface Board {
   setTool(id: string): BoardResult<undefined>;
   /** The agent: the runner of the board tools (`board_read`, `board`), the service, the circle to ask. Headless boards have it too. */
   readonly agent: AgentKit;
+  /** The style of `tool` (default the chosen tool), or of the selection when the tool is not an ink or shape tool (design 10). */
+  style(tool?: string): BoardStyle;
+  /** Sets one style field for `tool` and the selected shapes (one undo step); `bad_argument`, also sent to `onError`, when wrong. */
+  setStyle<F extends StyleField>(field: F, value: StyleValues[F], tool?: string): BoardResult<undefined>;
+  /** Calls `fn` at a tool switch, a selection change, a change of a selected shape and a style change; gives the stop. */
+  onStyle(fn: (style: BoardStyle) => void): () => void;
+  /** The colours, widths, fills, dashes, fonts and nibs of the built-in style bar. */
+  readonly palette: StylePalette;
+  /** The whole page `pageId`, current or not, fitted on its paper, as a PNG data URL (`render_failed` with no document). */
+  picture(pageId: string, options: PictureOptions): BoardResult<string>;
+  /** Calls `fn` when the current page, the list of pages, or what is on a page changes; gives the stop. */
+  onPages(fn: (change: PageChange) => void): () => void;
   /** The whole board as the text of a `.incantly-board` file. */
   save(): BoardResult<string>;
   dispose(): void;
@@ -98,8 +117,13 @@ export function createBoard(options: BoardOptions = {}): BoardResult<Board> {
   }
   if (options.container === undefined) {
     const kit = createAgentKit(core, options.agent, { onError: report });
-    const host = new ToolHost(headlessContext(core, kit), tools, options.readOnly === true ? 'hand' : 'pen', shell.keys);
-    return ok(boardOf(core, host, shell, undefined, kit, report, () => core.dispose()));
+    const context = headlessContext(core, kit);
+    const host = new ToolHost(context, tools, options.readOnly === true ? 'hand' : 'pen', shell.keys);
+    const style = headlessStyle(core, host, context.styles, options.readOnly === true, report);
+    return ok(boardOf(core, host, shell, undefined, kit, report, style, () => {
+      style.watch.dispose();
+      core.dispose();
+    }));
   }
   const mounted = mountBoardView({
     container: options.container,
@@ -112,13 +136,35 @@ export function createBoard(options: BoardOptions = {}): BoardResult<Board> {
   });
   if (!mounted.ok) return mounted;
   const view = mounted.value;
-  return ok(boardOf(core, view.host, shell, view, view.agent, report, () => {
+  return ok(boardOf(core, view.host, shell, view, view.agent, report, view, () => {
     view.dispose();
     core.dispose();
   }));
 }
 
-function boardOf(core: BoardCore, host: ToolHost, shell: Shell, view: BoardView | undefined, agent: AgentKit, report: (e: BoardError) => void, end: () => void): Board {
+/** What `Board` forwards for its style and pages: the view's, or the headless board's own. */
+type StyleParts = Pick<Board, 'style' | 'setStyle' | 'onStyle' | 'picture' | 'onPages'>;
+
+/** The style API of a board with no screen: the same reads and writes on the headless context's styles. */
+function headlessStyle(core: BoardCore, host: ToolHost, styles: ToolStyles, readOnly: boolean, report: (e: BoardError) => void): StyleParts & { readonly watch: StyleWatch } {
+  const shapeTools: ReadonlySet<string> = new Set(SHAPE_TOOLS.map((t) => t.id));
+  const watch = new StyleWatch(core, host, () => readStyle(core, styles, host.tool, shapeTools));
+  return {
+    watch,
+    style: (tool) => readStyle(core, styles, tool ?? host.tool, shapeTools),
+    setStyle: (field, value, tool) => {
+      const done = readOnly ? boardError('bad_argument', 'This board is read only.') : writeStyle(core, styles, tool ?? host.tool, shapeTools, field, value);
+      if (!done.ok) report(done);
+      else watch.changed();
+      return done;
+    },
+    onStyle: (fn) => watch.on(fn),
+    picture: (pageId, opts) => pagePicture(core, typeof document === 'undefined' ? undefined : document, () => null, pageId, opts),
+    onPages: (fn) => watchPages(core, fn),
+  };
+}
+
+function boardOf(core: BoardCore, host: ToolHost, shell: Shell, view: BoardView | undefined, agent: AgentKit, report: (e: BoardError) => void, style: StyleParts, end: () => void): Board {
   return {
     core,
     host,
@@ -134,6 +180,12 @@ function boardOf(core: BoardCore, host: ToolHost, shell: Shell, view: BoardView 
       if (!done.ok) report(done);
       return done;
     },
+    style: (tool) => style.style(tool),
+    setStyle: (field, value, tool) => style.setStyle(field, value, tool),
+    onStyle: (fn) => style.onStyle(fn),
+    palette: STYLE_PALETTE,
+    picture: (pageId, opts) => style.picture(pageId, opts),
+    onPages: (fn) => style.onPages(fn),
     save: () => saveBoard(core.store),
     dispose: end,
   };
