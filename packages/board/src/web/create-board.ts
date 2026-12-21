@@ -25,6 +25,7 @@ import type { AgentKit, AgentOption } from './agent';
 import { mountBoardView } from './board-view';
 import type { BoardView } from './board-view';
 import { resolveShell, toolsFor } from './ui/shell';
+import { sheetLookOf } from './ui/theme';
 import type { Shell, ShellOptions } from './ui/shell';
 
 export interface BoardOptions extends ShellOptions {
@@ -119,7 +120,7 @@ export function createBoard(options: BoardOptions = {}): BoardResult<Board> {
     const kit = createAgentKit(core, options.agent, { onError: report });
     const context = headlessContext(core, kit);
     const host = new ToolHost(context, tools, options.readOnly === true ? 'hand' : 'pen', shell.keys);
-    const style = headlessStyle(core, host, context.styles, options.readOnly === true, report);
+    const style = headlessStyle(core, host, shell, context.styles, options.readOnly === true, report);
     return ok(boardOf(core, host, shell, undefined, kit, report, style, () => {
       style.watch.dispose();
       core.dispose();
@@ -146,7 +147,7 @@ export function createBoard(options: BoardOptions = {}): BoardResult<Board> {
 type StyleParts = Pick<Board, 'style' | 'setStyle' | 'onStyle' | 'picture' | 'onPages'>;
 
 /** The style API of a board with no screen: the same reads and writes on the headless context's styles. */
-function headlessStyle(core: BoardCore, host: ToolHost, styles: ToolStyles, readOnly: boolean, report: (e: BoardError) => void): StyleParts & { readonly watch: StyleWatch } {
+function headlessStyle(core: BoardCore, host: ToolHost, shell: Shell, styles: ToolStyles, readOnly: boolean, report: (e: BoardError) => void): StyleParts & { readonly watch: StyleWatch } {
   const shapeTools: ReadonlySet<string> = new Set(SHAPE_TOOLS.map((t) => t.id));
   const watch = new StyleWatch(core, host, () => readStyle(core, styles, host.tool, shapeTools));
   return {
@@ -159,7 +160,7 @@ function headlessStyle(core: BoardCore, host: ToolHost, styles: ToolStyles, read
       return done;
     },
     onStyle: (fn) => watch.on(fn),
-    picture: (pageId, opts) => pagePicture(core, typeof document === 'undefined' ? undefined : document, () => null, pageId, opts),
+    picture: (pageId, opts) => pagePicture(core, typeof document === 'undefined' ? undefined : document, () => null, pageId, opts, sheetLookOf(shell.theme.vars)),
     onPages: (fn) => watchPages(core, fn),
   };
 }

@@ -9,8 +9,8 @@ import { boardError, ok } from '../core/errors';
 import { shapeBounds, unionBounds } from '../core/geometry';
 import type { Bounds, ShapeRecord } from '../core/types';
 import { sheetBoxOf, sheetSpecOf } from '../core/types';
-import { drawBackground2D, drawItems2D, drawSheetMask2D } from './painter-2d';
-import type { ImageLookup } from './painter-2d';
+import { DEFAULT_SHEET_LOOK, drawBackground2D, drawItems2D, drawSheetMask2D, sheetReach } from './painter-2d';
+import type { ImageLookup, SheetLook } from './painter-2d';
 
 export interface PictureOptions {
   /** The picture's width in pixels, 1 to 2048. */
@@ -38,7 +38,7 @@ const byLayerAndOrder = (a: ShapeRecord, b: ShapeRecord): number => {
 const sideOk = (n: number | undefined): boolean => n === undefined || (Number.isFinite(n) && n >= 1 && n <= MAX_SIDE);
 
 /** The page `pageId` as a PNG data URL. `bad_argument` for an unknown page or a wrong size; `render_failed` with no canvas. */
-export function pagePicture(core: BoardCore, doc: Document | undefined, images: ImageLookup, pageId: string, options: PictureOptions): BoardResult<string> {
+export function pagePicture(core: BoardCore, doc: Document | undefined, images: ImageLookup, pageId: string, options: PictureOptions, look: SheetLook = DEFAULT_SHEET_LOOK): BoardResult<string> {
   const page = core.pages.get(pageId);
   if (page === undefined) return boardError('bad_argument', `There is no page "${pageId}".`, { detail: { page: pageId } });
   if (!sideOk(options.width) || !sideOk(options.height)) return boardError('bad_argument', `A picture's width and height are 1 to ${MAX_SIDE} pixels.`, { detail: { field: 'width' } });
@@ -52,7 +52,10 @@ export function pagePicture(core: BoardCore, doc: Document | undefined, images: 
     // the sheets from the first to the last that holds something
     const pitch = sheet.height + sheet.gap;
     const last = content === undefined ? 0 : Math.max(0, Math.min(sheet.count - 1, Math.floor(content.maxY / pitch)));
-    area = { ...sheetBoxOf(sheet, 0), maxY: sheetBoxOf(sheet, last).maxY };
+    // with room round them for the sheets' shadow
+    const reach = sheetReach(look);
+    const first = sheetBoxOf(sheet, 0);
+    area = { minX: first.minX - reach, minY: first.minY - reach, maxX: first.maxX + reach, maxY: sheetBoxOf(sheet, last).maxY + reach };
   } else if (content === undefined) {
     area = EMPTY_AREA;
   } else {
@@ -82,14 +85,14 @@ export function pagePicture(core: BoardCore, doc: Document | undefined, images: 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
   }
-  drawBackground2D(ctx, page.background ?? 'none', scale, x0, y0, size, sheet);
+  drawBackground2D(ctx, page.background ?? 'none', scale, x0, y0, size, sheet, look);
   const items = [];
   for (const s of shapes) {
     const item = core.drawList.itemOf(s, scale);
     if (item !== undefined) items.push(item);
   }
   drawItems2D(ctx, items, scale, x0, y0, images);
-  if (sheet !== undefined && items.length > 0) drawSheetMask2D(ctx, scale, x0, y0, size, sheet);
+  if (sheet !== undefined && items.length > 0) drawSheetMask2D(ctx, scale, x0, y0, size, sheet, look);
   try {
     return ok(canvas.toDataURL('image/png'));
   } catch {

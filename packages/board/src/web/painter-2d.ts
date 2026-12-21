@@ -26,6 +26,8 @@ const noImages: ImageLookup = () => null;
 export interface TileRaster {
   /** Where the pictures of image shapes come from. */
   setImages(lookup: ImageLookup): void;
+  /** How A4 and Letter sheets look; tiles drawn before keep the old look until they are drawn again. */
+  setSheetLook(look: SheetLook): void;
   /**
    * Draws a tile's picture from its content. A raster that can draw in slices stops after `until` (a `performance.now`
    * time) and goes on when it is called again for the same tile and content; the others draw it all.
@@ -45,10 +47,65 @@ export const RULE_UNITS = 32;
 /** Paper finer than this many device pixels is not drawn: it would be a grey wash. */
 const PAPER_MIN_PX = 5;
 const PAPER_COLOR = 'rgba(110,118,135,0.30)';
-const SHEET_BACKDROP = '#e9ecf1';
-const SHEET_FILL = '#ffffff';
-const SHEET_BORDER = 'rgba(15,23,42,0.18)';
-const SHEET_LABEL = 'rgba(100,116,139,0.72)';
+
+/** A sheet's drop shadow: its offset and blur in page units, and its colour ramp from the full colour at `0` to clear at the end. */
+export interface SheetShadow {
+  readonly x: number;
+  readonly y: number;
+  readonly blur: number;
+  /** Colours across the blur, from the shadow's own colour (inside) to clear (outside): a Gaussian edge, worked out once. */
+  readonly ramp: readonly string[];
+  /** The shadow's own colour, for a blur too small for a ramp. */
+  readonly color: string;
+}
+
+/** How A4 and Letter sheets look (design 10, "Sheet look"): read from the theme by `sheetLookOf`. */
+export interface SheetLook {
+  readonly fill: string;
+  /** The desk round the sheets. */
+  readonly backdrop: string;
+  readonly shadow: SheetShadow | null;
+  /** A one-pixel line just outside each sheet, or none. */
+  readonly edge: string | null;
+  /** The colour of a "Page N" label in a sheet's corner, or none. */
+  readonly label: string | null;
+}
+
+/** The Gaussian edge of a blur: 0 is the full colour, 1 is clear; `steps + 1` stops over two blur radii. */
+export function shadowRamp(r: number, g: number, b: number, a: number, steps = 8): string[] {
+  // Abramowitz and Stegun 7.1.26: erf to 1.5e-7, plenty for eight-bit colour
+  const erf = (x: number): number => {
+    const t = 1 / (1 + 0.3275911 * Math.abs(x));
+    const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return x < 0 ? -y : y;
+  };
+  // the blur's span is two blur radii, the blur radius is two sigma (as CSS draws a box shadow): u runs from -2 to 2 sigma
+  const cover = (u: number): number => 0.5 * (1 - erf(u / Math.SQRT2));
+  const hi = cover(-2);
+  const lo = cover(2);
+  const out: string[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const k = (cover(-2 + (4 * i) / steps) - lo) / (hi - lo);
+    out.push(`rgba(${r},${g},${b},${Math.round(a * k * 10000) / 10000})`);
+  }
+  return out;
+}
+
+/** The default look: the desk the sheet's own white, a soft shadow and a hairline edge, no label. */
+export const DEFAULT_SHEET_LOOK: SheetLook = Object.freeze({
+  fill: '#ffffff',
+  backdrop: '#ffffff',
+  shadow: Object.freeze({ x: 0, y: 2, blur: 12, ramp: Object.freeze(shadowRamp(0, 0, 0, 0.08)), color: 'rgba(0,0,0,0.08)' }),
+  edge: 'rgba(0,0,0,0.06)',
+  label: null,
+});
+
+/** How far past a sheet's edge its look draws, in page units at `scale` device pixels a page unit (the edge is one device pixel). */
+export function sheetReach(look: SheetLook, scale = 1): number {
+  const s = look.shadow;
+  const shadow = s === null ? 0 : s.blur + Math.max(Math.abs(s.x), Math.abs(s.y));
+  return shadow + 1 / Math.max(scale, 1e-6) + 1;
+}
 
 function drawPattern(
   ctx: CanvasRenderingContext2D,
@@ -91,10 +148,93 @@ function drawPattern(
   }
 }
 
+/** Fills `l, t, r, b` (device pixels) with a shadow: a solid middle, gradient sides and corners, `blur` device pixels each way of the edge. */
+function fillShadow(ctx: CanvasRenderingContext2D, shadow: SheetShadow, l: number, t: number, r: number, b: number, blur: number): void {
+  const B = Math.min(blur, (r - l) / 2, (b - t) / 2);
+  if (!(B >= 0.5)) {
+    ctx.fillStyle = shadow.color;
+    ctx.fillRect(l, t, r - l, b - t);
+    return;
+  }
+  const ramp = shadow.ramp;
+  const last = ramp.length - 1;
+  const stops = (g: CanvasGradient): CanvasGradient => {
+    for (let i = 0; i <= last; i++) g.addColorStop(i / last, ramp[i] as string);
+    return g;
+  };
+  const il = l + B;
+  const it = t + B;
+  const ir = r - B;
+  const ib = b - B;
+  const span = 2 * B;
+  ctx.fillStyle = ramp[0] as string;
+  if (ir > il && ib > it) ctx.fillRect(il, it, ir - il, ib - it);
+  if (ir > il) {
+    ctx.fillStyle = stops(ctx.createLinearGradient(0, it, 0, it - span));
+    ctx.fillRect(il, it - span, ir - il, span);
+    ctx.fillStyle = stops(ctx.createLinearGradient(0, ib, 0, ib + span));
+    ctx.fillRect(il, ib, ir - il, span);
+  }
+  if (ib > it) {
+    ctx.fillStyle = stops(ctx.createLinearGradient(il, 0, il - span, 0));
+    ctx.fillRect(il - span, it, span, ib - it);
+    ctx.fillStyle = stops(ctx.createLinearGradient(ir, 0, ir + span, 0));
+    ctx.fillRect(ir, it, span, ib - it);
+  }
+  for (const [cx, cy, sx, sy] of [[il, it, -1, -1], [ir, it, 1, -1], [il, ib, -1, 1], [ir, ib, 1, 1]] as const) {
+    ctx.fillStyle = stops(ctx.createRadialGradient(cx, cy, 0, cx, cy, span));
+    ctx.fillRect(sx < 0 ? cx - span : cx, sy < 0 ? cy - span : cy, span, span);
+  }
+}
+
+/**
+ * Everything outside the sheets in one `size × size` tile at `(x0, y0)`: the backdrop, the shadow of every sheet whose
+ * shadow reaches the tile (not only the sheets in it, so tiles meet with no seam), and the edge just outside each sheet,
+ * all under a clip of the tile minus the sheets. Drawn from page coordinates, so neighbouring tiles agree.
+ */
+function drawOutside(ctx: CanvasRenderingContext2D, scale: number, x0: number, y0: number, size: number, sheet: SheetSpec, look: SheetLook): void {
+  const endX = x0 + size / scale;
+  const endY = y0 + size / scale;
+  const halfW = sheet.width / 2;
+  const pitch = sheet.height + sheet.gap;
+  const reach = sheetReach(look, scale);
+  const firstIdx = Math.max(0, Math.floor((y0 - reach) / pitch));
+  const lastIdx = Math.min(sheet.count - 1, Math.floor((endY + reach) / pitch));
+  const nearX = halfW + reach >= x0 && -halfW - reach <= endX;
+  const pw = sheet.width * scale;
+  const ph = sheet.height * scale;
+  const px = (-halfW - x0) * scale;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  ctx.rect(0, 0, size, size);
+  if (nearX) for (let i = firstIdx; i <= lastIdx; i++) ctx.rect(px, (i * pitch - y0) * scale, pw, ph);
+  ctx.clip('evenodd');
+  ctx.fillStyle = look.backdrop;
+  ctx.fillRect(0, 0, size, size);
+  if (nearX) {
+    const shadow = look.shadow;
+    for (let i = firstIdx; i <= lastIdx; i++) {
+      const py = (i * pitch - y0) * scale;
+      if (shadow !== null) {
+        const sx = px + shadow.x * scale;
+        const sy = py + shadow.y * scale;
+        fillShadow(ctx, shadow, sx, sy, sx + pw, sy + ph, shadow.blur * scale);
+      }
+      if (look.edge !== null) {
+        ctx.strokeStyle = look.edge;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px - 0.5, py - 0.5, pw + 1, ph + 1);
+      }
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * The page's paper in one tile (BR-18): `grid` lines, `dots` at the grid's crossings, or ruled `lines`, all on multiples of
- * the spacing in page units, so tiles meet. When `sheet` is set (A4 or Letter), renders a vertical stack of crisp paper
- * sheets on a subtle backdrop with the chosen pattern clipped cleanly inside each sheet.
+ * the spacing in page units, so tiles meet. When `sheet` is set (A4 or Letter), renders a vertical stack of paper sheets
+ * in `look` (design 10, "Sheet look") with the chosen pattern clipped inside each sheet.
  */
 export function drawBackground2D(
   ctx: CanvasRenderingContext2D,
@@ -104,6 +244,7 @@ export function drawBackground2D(
   y0: number,
   size = TILE_SIZE,
   sheet?: SheetSpec,
+  look: SheetLook = DEFAULT_SHEET_LOOK,
 ): void {
   const endX = x0 + size / scale;
   const endY = y0 + size / scale;
@@ -115,10 +256,9 @@ export function drawBackground2D(
     ctx.restore();
     return;
   }
+  drawOutside(ctx, scale, x0, y0, size, sheet, look);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = SHEET_BACKDROP;
-  ctx.fillRect(0, 0, size, size);
   const halfW = sheet.width / 2;
   const pitch = sheet.height + sheet.gap;
   const firstIdx = Math.max(0, Math.floor(y0 / pitch));
@@ -131,7 +271,7 @@ export function drawBackground2D(
     const py = (sy0 - y0) * scale;
     const pw = sheet.width * scale;
     const ph = sheet.height * scale;
-    ctx.fillStyle = SHEET_FILL;
+    ctx.fillStyle = look.fill;
     ctx.fillRect(px, py, pw, ph);
     if (background !== 'none') {
       ctx.save();
@@ -141,11 +281,8 @@ export function drawBackground2D(
       drawPattern(ctx, background, scale, x0, y0, Math.max(x0, -halfW), Math.max(y0, sy0), Math.min(endX, halfW), Math.min(endY, sy1), -halfW, sy0, size, size);
       ctx.restore();
     }
-    ctx.strokeStyle = SHEET_BORDER;
-    ctx.lineWidth = Math.max(1, scale);
-    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
-    if (scale >= 0.35) {
-      ctx.fillStyle = SHEET_LABEL;
+    if (look.label !== null && scale >= 0.35) {
+      ctx.fillStyle = look.label;
       ctx.font = `${Math.round(12 * scale)}px system-ui, sans-serif`;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
@@ -155,7 +292,7 @@ export function drawBackground2D(
   ctx.restore();
 }
 
-/** True when any part of a `size × size` tile at `(x0, y0)` extends outside the white paper sheets onto the backdrop or inter-sheet gap. */
+/** True when any part of a `size × size` tile at `(x0, y0)` extends outside the paper sheets onto the backdrop or inter-sheet gap. */
 export function tileMeetsSheetOutside(scale: number, x0: number, y0: number, size: number, sheet: SheetSpec): boolean {
   const endX = x0 + size / scale;
   const endY = y0 + size / scale;
@@ -168,7 +305,7 @@ export function tileMeetsSheetOutside(scale: number, x0: number, y0: number, siz
   return endY > firstIdx * pitch + sheet.height;
 }
 
-/** Masks everything outside the stacked paper sheets with the backdrop colour and redraws crisp sheet borders on top of ink/shapes. */
+/** Hides everything drawn outside the stacked sheets: the backdrop, the sheets' shadows and edges are drawn there again, over ink and shapes. */
 export function drawSheetMask2D(
   ctx: CanvasRenderingContext2D,
   scale: number,
@@ -176,50 +313,10 @@ export function drawSheetMask2D(
   y0: number,
   size: number,
   sheet: SheetSpec,
+  look: SheetLook = DEFAULT_SHEET_LOOK,
 ): void {
   if (!tileMeetsSheetOutside(scale, x0, y0, size, sheet)) return;
-  const endX = x0 + size / scale;
-  const endY = y0 + size / scale;
-  const halfW = sheet.width / 2;
-  const pitch = sheet.height + sheet.gap;
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = SHEET_BACKDROP;
-  const leftPx = (-halfW - x0) * scale;
-  const rightPx = (halfW - x0) * scale;
-  if (leftPx > 0) ctx.fillRect(0, 0, Math.min(size, leftPx), size);
-  if (rightPx < size) {
-    const rx = Math.max(0, rightPx);
-    ctx.fillRect(rx, 0, size - rx, size);
-  }
-  const topPx = (0 - y0) * scale;
-  if (topPx > 0) ctx.fillRect(0, 0, size, Math.min(size, topPx));
-  const totalEnd = (sheet.count - 1) * pitch + sheet.height;
-  const bottomPx = (totalEnd - y0) * scale;
-  if (bottomPx < size) {
-    const by = Math.max(0, bottomPx);
-    ctx.fillRect(0, by, size, size - by);
-  }
-  const firstIdx = Math.max(0, Math.floor(y0 / pitch));
-  const lastIdx = Math.min(sheet.count - 1, Math.floor(endY / pitch));
-  for (let i = firstIdx; i <= lastIdx; i++) {
-    const sy0 = i * pitch;
-    const sy1 = sy0 + sheet.height;
-    if (i < sheet.count - 1) {
-      const gy0 = Math.max(0, (sy1 - y0) * scale);
-      const gy1 = Math.min(size, (sy1 + sheet.gap - y0) * scale);
-      if (gy1 > gy0) ctx.fillRect(0, gy0, size, gy1 - gy0);
-    }
-    if (sy1 < y0 || sy0 > endY || halfW < x0 || -halfW > endX) continue;
-    const px = (-halfW - x0) * scale;
-    const py = (sy0 - y0) * scale;
-    const pw = sheet.width * scale;
-    const ph = sheet.height * scale;
-    ctx.strokeStyle = SHEET_BORDER;
-    ctx.lineWidth = Math.max(1, scale);
-    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
-  }
-  ctx.restore();
+  drawOutside(ctx, scale, x0, y0, size, sheet, look);
 }
 
 /** One nonzero fill of the triangles `indices[from..to)` of `vertices` (x, y pairs), in the context's current transform. */
@@ -408,9 +505,14 @@ export class CanvasRaster implements TileRaster {
   readonly #canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
   #images: ImageLookup = noImages;
+  #look: SheetLook = DEFAULT_SHEET_LOOK;
 
   setImages(lookup: ImageLookup): void {
     this.#images = lookup;
+  }
+
+  setSheetLook(look: SheetLook): void {
+    this.#look = look;
   }
 
   private constructor(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
@@ -446,11 +548,11 @@ export class CanvasRaster implements TileRaster {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
     if (content.background !== undefined || content.sheet !== undefined) {
-      drawBackground2D(ctx, content.background ?? 'none', scale, x0, y0, TILE_SIZE, content.sheet);
+      drawBackground2D(ctx, content.background ?? 'none', scale, x0, y0, TILE_SIZE, content.sheet, this.#look);
     }
     drawItems2D(ctx, content.items, scale, x0, y0, this.#images);
     if (content.sheet !== undefined && content.items.length > 0) {
-      drawSheetMask2D(ctx, scale, x0, y0, TILE_SIZE, content.sheet);
+      drawSheetMask2D(ctx, scale, x0, y0, TILE_SIZE, content.sheet, this.#look);
     }
     return DONE;
   }

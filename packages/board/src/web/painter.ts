@@ -17,9 +17,9 @@ import { boardError, DONE, refusedMove } from '../core/errors';
 import type { BoardError, BoardResult } from '../core/errors';
 import type { Bounds } from '../core/types';
 import { GlRaster } from './painter-gl';
-import { CanvasRaster, drawItems2D, fillTriangles, rgbCss } from './painter-2d';
+import { CanvasRaster, DEFAULT_SHEET_LOOK, drawItems2D, fillTriangles, rgbCss } from './painter-2d';
 import { LiveGl } from './painter-live';
-import type { ImageLookup, TileRaster } from './painter-2d';
+import type { ImageLookup, SheetLook, TileRaster } from './painter-2d';
 
 type BackendState = 'gl' | 'lost' | 'canvas2d';
 type BackendEvent = 'contextLost' | 'contextRestored' | 'fail';
@@ -109,6 +109,8 @@ export class WebPainter implements BoardPainter {
   #raster: TileRaster | null = null;
   /** Where image shapes get their pictures; handed to every raster the painter opens. */
   #images: ImageLookup = () => null;
+  /** How A4 and Letter sheets look; handed to every raster the painter opens. */
+  #look: SheetLook = DEFAULT_SHEET_LOOK;
   /**
    * The tiles shown and the items over them this frame. Each list keeps a count and is written by index: emptying an array with
    * `length = 0` drops its storage, and the frame's first push would make a new one (BR-77, `no-length-reset`).
@@ -206,6 +208,12 @@ export class WebPainter implements BoardPainter {
     this.#raster?.setImages(lookup);
   }
 
+  /** Sets how A4 and Letter sheets look; the caller draws the tiles again. */
+  setSheetLook(look: SheetLook): void {
+    this.#look = look;
+    this.#raster?.setSheetLook(look);
+  }
+
   /** `gl`, `lost` or `canvas2d`. */
   get backend(): BackendState {
     return this.#backend.state;
@@ -228,6 +236,7 @@ export class WebPainter implements BoardPainter {
       if (gl.ok) {
         this.#raster = gl.value;
         gl.value.setImages(this.#images);
+        gl.value.setSheetLook(this.#look);
         const lost = (e: Event): void => {
           e.preventDefault();
           if (this.#backend.send('contextLost')) this.tiles.lose();
@@ -258,7 +267,10 @@ export class WebPainter implements BoardPainter {
     this.#tileCanvas = fresh;
     const r = CanvasRaster.open(fresh);
     this.#raster = r.ok ? r.value : null;
-    if (r.ok) r.value.setImages(this.#images);
+    if (r.ok) {
+      r.value.setImages(this.#images);
+      r.value.setSheetLook(this.#look);
+    }
     if (this.size.devW > 1 || this.size.devH > 1) this.#applySize();
   }
 
@@ -290,6 +302,7 @@ export class WebPainter implements BoardPainter {
     this.#raster = gl.value;
     this.#screen.drawn = -1;
     gl.value.setImages(this.#images);
+    gl.value.setSheetLook(this.#look);
     this.#backend.send('contextRestored');
     this.tiles.invalidateAll();
     this.#applySize();

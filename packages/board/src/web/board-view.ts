@@ -39,7 +39,7 @@ import { warmInk } from './warm-ink';
 const WARM_AFTER_MS = 400;
 import { WebPainter } from './painter';
 import type { OverCardItem } from './painter';
-import { TILE_GUTTER } from './painter-2d';
+import { TILE_GUTTER, sheetReach } from './painter-2d';
 import { FigureLayer, overCardItems } from './figures';
 import { createAgentKit, pictureOf } from './agent';
 import type { AgentKit, AgentOption } from './agent';
@@ -51,6 +51,7 @@ import type { MenuItem, MenuTarget } from './ui/menus';
 import { FIGURE_ACTIONS, MORE_SHAPES, resolveShell, toolsFor } from './ui/shell';
 import type { Shell, ShellOptions } from './ui/shell';
 import { CSS, STYLE_ID } from './ui/styles';
+import { sheetLookOf } from './ui/theme';
 import { describeKey } from '../core/keymap';
 import { addFigure } from '../core/figures';
 import { pickShape } from '../core/pick';
@@ -424,6 +425,8 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     loop.request();
   });
   painter.setImages(images.lookup);
+  const sheetLook = sheetLookOf(shell.theme.vars);
+  painter.setSheetLook(sheetLook);
 
   // ---- DOM
   const root = h('div', { class: 'ib-view', 'data-board-view': '', 'data-theme': shell.theme.name, 'data-toolbar': shell.position });
@@ -714,7 +717,12 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
           const newCount = after.sheets ?? 1;
           const from = Math.min(oldCount, newCount);
           const to = Math.max(oldCount, newCount);
-          for (let i = from; i < to; i++) invalidate(sheetBoxOf(spec, i));
+          // a sheet's shadow reaches past its box, onto the gap and the sheet above
+          const reach = sheetReach(sheetLook);
+          for (let i = from; i < to; i++) {
+            const b = sheetBoxOf(spec, i);
+            invalidate({ minX: b.minX - reach, minY: b.minY - reach, maxX: b.maxX + reach, maxY: b.maxY + reach });
+          }
         } else {
           fullPaperChange = true;
         }
@@ -1790,7 +1798,7 @@ export function mountBoardView(options: BoardViewOptions): BoardResult<BoardView
     },
     onStyle: (fn) => styleWatch.on(fn),
     palette: STYLE_PALETTE,
-    picture: (pageId, opts) => pagePicture(core, doc, images.lookup, pageId, opts),
+    picture: (pageId, opts) => pagePicture(core, doc, images.lookup, pageId, opts, sheetLook),
     onPages: (fn) => watchPages(core, fn),
     stepPage: (direction) => {
       const list = core.pages.list();

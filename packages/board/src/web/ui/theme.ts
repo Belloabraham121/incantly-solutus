@@ -4,6 +4,9 @@
  * variable name may be given with or without the `--ib-` prefix.
  */
 
+import { DEFAULT_SHEET_LOOK, shadowRamp } from '../painter-2d';
+import type { SheetLook, SheetShadow } from '../painter-2d';
+
 export type ThemeName = 'light' | 'dark' | 'highContrast';
 export type ThemeOption = ThemeName | { readonly base?: ThemeName; readonly vars?: Readonly<Record<string, string>> };
 
@@ -11,6 +14,12 @@ const COMMON: Readonly<Record<string, string>> = {
   '--ib-radius': '10px',
   '--ib-font': 'system-ui, sans-serif',
   '--ib-tool-size': '34px',
+  // A4 and Letter sheets (design 10, "Sheet look"): a white desk, a soft shadow, a hairline edge, no "Page N" label
+  '--ib-sheet-fill': '#ffffff',
+  '--ib-sheet-backdrop': '#ffffff',
+  '--ib-sheet-shadow': '0 2px 12px rgba(0,0,0,0.08)',
+  '--ib-sheet-edge': 'rgba(0,0,0,0.06)',
+  '--ib-sheet-label': 'none',
 };
 
 export const THEMES: Readonly<Record<ThemeName, Readonly<Record<string, string>>>> = {
@@ -52,6 +61,7 @@ export const THEMES: Readonly<Record<ThemeName, Readonly<Record<string, string>>
     '--ib-accent-line': '#0000cc',
     '--ib-shadow': 'rgba(0,0,0,.6)',
     '--ib-muted': '#000000',
+    '--ib-sheet-edge': '#000000',
   },
 };
 
@@ -68,4 +78,64 @@ export function themeVars(option: ThemeOption | undefined): { readonly name: str
     }
   }
   return { name: base, vars };
+}
+
+/** `r, g, b` 0 to 255 and `a` 0 to 1 of a `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(…)` or `rgba(…)` colour, or null. */
+export function parseColor(text: string): { r: number; g: number; b: number; a: number } | null {
+  const t = text.trim().toLowerCase();
+  const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(t);
+  if (hex !== null) {
+    const h = hex[1] as string;
+    const long = h.length <= 4 ? [...h].map((c) => c + c).join('') : h;
+    const n = (i: number): number => parseInt(long.slice(i * 2, i * 2 + 2), 16);
+    return { r: n(0), g: n(1), b: n(2), a: long.length === 8 ? n(3) / 255 : 1 };
+  }
+  const fn = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(t);
+  if (fn === null) return null;
+  const ch = (v: string | undefined): number => Math.max(0, Math.min(255, Math.round(Number(v))));
+  const alpha = fn[4] === undefined ? 1 : Number(fn[4]) / (fn[5] === '%' ? 100 : 1);
+  const out = { r: ch(fn[1]), g: ch(fn[2]), b: ch(fn[3]), a: Math.max(0, Math.min(1, alpha)) };
+  return [out.r, out.g, out.b, out.a].every(Number.isFinite) ? out : null;
+}
+
+const NONE = /^(none|transparent)$/i;
+
+/** A shadow `x y blur colour` (lengths in page units, `px` allowed), null for `none`, or undefined when it cannot be read. */
+function parseShadow(text: string): SheetShadow | null | undefined {
+  const t = text.trim();
+  if (NONE.test(t)) return null;
+  const m = /^(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?\s+([\d.]+)(?:px)?\s+(.+)$/i.exec(t);
+  if (m === null) return undefined;
+  const x = Number(m[1]);
+  const y = Number(m[2]);
+  const blur = Number(m[3]);
+  const c = parseColor(m[4] as string);
+  if (c === null || ![x, y, blur].every((n) => Number.isFinite(n) && Math.abs(n) <= 200)) return undefined;
+  return { x, y, blur, ramp: shadowRamp(c.r, c.g, c.b, c.a), color: `rgba(${c.r},${c.g},${c.b},${c.a})` };
+}
+
+/** How A4 and Letter sheets look under a theme's variables (design 10, "Sheet look"); a value that cannot be read keeps the default. */
+export function sheetLookOf(vars: Readonly<Record<string, string>>): SheetLook {
+  const d = DEFAULT_SHEET_LOOK;
+  const text = (name: string): string | undefined => {
+    const v = vars[`--ib-sheet-${name}`];
+    return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+  };
+  const colour = (name: string, fallback: string): string => {
+    const v = text(name);
+    return v !== undefined && !NONE.test(v) ? v : fallback;
+  };
+  const optional = (name: string, fallback: string | null): string | null => {
+    const v = text(name);
+    return v === undefined ? fallback : NONE.test(v) ? null : v;
+  };
+  const shadowText = text('shadow');
+  const shadow = shadowText === undefined ? undefined : parseShadow(shadowText);
+  return {
+    fill: colour('fill', d.fill),
+    backdrop: colour('backdrop', d.backdrop),
+    shadow: shadow === undefined ? d.shadow : shadow,
+    edge: optional('edge', d.edge),
+    label: optional('label', d.label),
+  };
 }

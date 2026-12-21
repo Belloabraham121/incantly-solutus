@@ -6,7 +6,7 @@ export const STYLE_ID = 'incantly-board-view-style';
 
 export const CSS = `
 .ib-view{position:relative;width:100%;height:100%;min-height:200px;overflow:hidden;background:var(--ib-bg,#fbfbfa);color:var(--ib-fg,#1f2430);font:13px/1.3 var(--ib-font,system-ui,sans-serif);user-select:none;-webkit-user-select:none}
-.ib-view[data-layout=a4],.ib-view[data-layout=letter]{background:#e9ecf1}
+.ib-view[data-layout=a4],.ib-view[data-layout=letter]{background:var(--ib-sheet-backdrop,#fff)}
 .ib-surface{position:absolute;inset:0;outline:none;cursor:crosshair}
 .ib-bar{position:absolute;display:flex;align-items:center;gap:4px;padding:4px;background:var(--ib-panel,#fff);border:1px solid var(--ib-border,#d5d7dd);border-radius:var(--ib-radius,10px);box-shadow:0 2px 8px var(--ib-shadow,rgba(15,23,42,.12));color:var(--ib-fg,#1f2430)}
 .ib-bar button,.ib-bar select{font:inherit;border:1px solid transparent;border-radius:7px;background:transparent;padding:5px 9px;cursor:pointer;color:inherit}
