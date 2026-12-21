@@ -18,8 +18,8 @@ import type { GlyphPart, ShapeItem } from '../core/paint';
 import { boardError, DONE, ok } from '../core/errors';
 import type { BoardResult } from '../core/errors';
 import type { PageBackground, SheetSpec } from '../core/types';
-import { TILE_GUTTER, TILE_SIZE, drawBackground2D, drawItems2D, drawSheetMask2D, tileMeetsSheetOutside } from './painter-2d';
-import type { ImageLookup, TileRaster } from './painter-2d';
+import { DEFAULT_SHEET_LOOK, TILE_GUTTER, TILE_SIZE, drawBackground2D, drawItems2D, drawSheetMask2D, tileMeetsSheetOutside } from './painter-2d';
+import type { ImageLookup, SheetLook, TileRaster } from './painter-2d';
 
 const INK_VERTEX = [
   '#version 300 es',
@@ -110,6 +110,7 @@ export class GlRaster implements TileRaster {
   /** The tile whose last `render` stopped before the end (it is drawn when `render` is called again), or null. */
   pending: Tile | null = null;
   #images: ImageLookup = () => null;
+  #look: SheetLook = DEFAULT_SHEET_LOOK;
   /** The four corners of a tile's quad, its index list and its batch: one set, written again for every tile of a frame, so composing makes no garbage. */
   readonly #quadData = new Float32Array(16);
   readonly #quadIndices = new Uint32Array(6);
@@ -200,6 +201,10 @@ export class GlRaster implements TileRaster {
     this.#images = lookup;
   }
 
+  setSheetLook(look: SheetLook): void {
+    this.#look = look;
+  }
+
   /** A tile's target, made when it has none. */
   #targetOf(tile: Tile): BoardResult<Target> {
     if (tile.handle === null) {
@@ -234,9 +239,9 @@ export class GlRaster implements TileRaster {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
     if (maskOnly && sheet !== undefined) {
-      drawSheetMask2D(ctx, scale, x0, y0, TILE_SIZE, sheet);
+      drawSheetMask2D(ctx, scale, x0, y0, TILE_SIZE, sheet, this.#look);
     } else {
-      if (background !== undefined || sheet !== undefined) drawBackground2D(ctx, background ?? 'none', scale, x0, y0, TILE_SIZE, sheet);
+      if (background !== undefined || sheet !== undefined) drawBackground2D(ctx, background ?? 'none', scale, x0, y0, TILE_SIZE, sheet, this.#look);
       drawItems2D(ctx, run, scale, x0, y0, this.#images);
     }
     const gl = this.#gl;
